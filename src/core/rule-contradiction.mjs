@@ -57,19 +57,16 @@ const promptRule = node => ({
   applicability: (node.tags || []).filter(tag => tag.startsWith('context:')), skills: ruleRoutes(node),
 });
 
-/** Use the same included-plan Metaharness runtime as the merge reviewer. */
+/** Judge rule contradictions via direct tool-free ai-models inference (total-recall/lessons). */
 export async function judgeContradiction({ candidate, neighbours, skillText }, { reason } = {}) {
   const input = promptRule(candidate);
   const prompt = JSON.stringify({ candidate: input, neighbours, skillText });
   if (!fitsLessonReasoning(prompt, REVIEW)) throw new Error('Rule sources exceed one included-plan review request');
-  // Metaharness judges while it is active; when it is paused the judge calls the configured
-  // model directly (ai-models profile), so a rule write is not stuck as a draft just because
-  // the orchestrator is off. A caller-supplied reason (tests, direct review) still wins.
+  // Rule checks are bounded text-in/JSON-out prompts: call the configured ai-models profile
+  // directly instead of spawning a CLI coding harness. A caller-supplied reason still wins.
   const raw = reason
     ? await reason(prompt, REVIEW)
-    : await (await import('./review-model.mjs')).reviewWithFallback(prompt, REVIEW, {
-        primary: async (p, s) => (await import('./runtime.mjs')).callIncludedPlanRuntime(p, s),
-      });
+    : await (await import('./review-model.mjs')).callReviewModel(prompt, REVIEW);
   const result = verdictSchema.parse(JSON.parse(String(raw).trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/, '$1')));
   const sources = new Map([...neighbours, ...skillText].map(source => [source.slug, source.text]));
   const seen = new Set();

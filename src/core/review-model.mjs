@@ -76,8 +76,14 @@ export async function reviewWithFallback(prompt, system, { primary, ...options }
   try {
     return await callReviewModel(prompt, system, options);
   } catch (fallbackError) {
-    const error = firstError || fallbackError;
-    error.fallback = fallbackError;
-    throw error;
+    if (firstError) {
+      const combined = new Error(`${firstError.message} (direct review model fallback also failed: ${fallbackError.message})`);
+      if (firstError.code) combined.code = firstError.code;
+      if (firstError.retryAfterMs !== undefined) combined.retryAfterMs = firstError.retryAfterMs;
+      combined.cause = firstError;
+      combined.fallback = fallbackError;
+      throw combined;
+    }
+    throw fallbackError;
   }
 }

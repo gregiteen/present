@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { queueLessonFixes, MAX_LESSON_FIXES } from './post-mortem.mjs';
 import { listTasks } from './task-envelope.mjs';
-import { isAutomaticLessonTask, lessonsHeldUntil } from './internal-sessions.mjs';
+import { isAutomaticLessonTask, isLessonFixesEnabled, lessonsHeldUntil, setLessonFixesEnabled } from './internal-sessions.mjs';
 import { selectLessonRuntime } from './lesson-models.mjs';
 import { lessonFixPrompt, resolveExecutor, runLessonFix } from './task-executors.mjs';
 
@@ -213,5 +213,25 @@ describe('lesson reviews queue fixes for unresolved problems (LESSON-FIX-01)', (
     const other = [{ name: 'codex' }, { name: 'agy', model: 'frontier' }, { name: 'pi', model: 'gpt-6-luna', enabled: false }];
     expect(selectLessonRuntime({ agents: [...other, agent] }, profile).agents).toEqual([agent]);
     expect(() => selectLessonRuntime({ agents: other }, profile)).toThrow('explicit Metaharness model');
+  });
+
+  it('refuses automatic post-mortem-engine lesson fixes by default until fixesEnabled is turned on', async () => {
+    const { calls, cwd, run, loadReasoningOwner } = dispatchFixture();
+    expect(isLessonFixesEnabled(cwd)).toBe(false);
+    const blocked = await run({ created_by: 'post-mortem-engine', origin: { agent: 'post-mortem-engine' } });
+    expect(blocked).toMatchObject({
+      success: false,
+      terminal: true,
+      executor: 'lesson-fix',
+      error: expect.stringContaining('disabled by default'),
+    });
+    expect(calls).toEqual([]);
+    expect(loadReasoningOwner).not.toHaveBeenCalled();
+
+    setLessonFixesEnabled(cwd, true);
+    expect(isLessonFixesEnabled(cwd)).toBe(true);
+    const allowed = await run({ created_by: 'post-mortem-engine', origin: { agent: 'post-mortem-engine' } });
+    expect(allowed).toMatchObject({ success: false, job: expect.stringMatching(/^request-/) });
+    expect(calls).toHaveLength(1);
   });
 });

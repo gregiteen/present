@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto';
 import { isRetiredResearchTask, normalizeTask, FORBIDDEN_CAPABILITIES } from './task-envelope.mjs';
 import { logger } from './logger.mjs';
 import { atomicWrite, safeStringify } from './vault.mjs';
-import { hasReconciledInternalSource, holdLessons, isAutomaticLessonTask, isLessonsPaused, isLessonWorkBlocked, LESSON_HOLD_MS } from './internal-sessions.mjs';
+import { hasReconciledInternalSource, holdLessons, isAutomaticLessonTask, isLessonFixesEnabled, isLessonsPaused, isLessonWorkBlocked, LESSON_HOLD_MS } from './internal-sessions.mjs';
 import { loadPluginModule } from './plugin-runtime.mjs';
 import { resolveLessonRuntime } from './lesson-models.mjs';
 import { currentCheckoutRevision } from './lesson-staleness.mjs';
@@ -463,6 +463,14 @@ export async function runLessonFix(task, ctx, { loadOwner = loadLessonFixOwner,
   loadReasoningOwner = loadLessonReasoningOwner, resolveRuntime = resolveLessonRuntime, now = Date.now } = {}) {
   const { problem, evidence, cwd, fix, commandName } = task.payload || {};
   if (!problem || !evidence || !cwd || !path.isAbsolute(cwd)) return { success: false, error: 'Lesson fix requires a problem, evidence and an absolute working folder', executor: 'lesson-fix' };
+  if (isAutomaticLessonTask(task) && (!ctx?.brainDir || !isLessonFixesEnabled(ctx.brainDir))) {
+    return {
+      success: false,
+      terminal: true,
+      error: 'Automatic Lesson Fix dispatch is disabled by default (enable with: total-recall lessons fixes --on)',
+      executor: 'lesson-fix',
+    };
+  }
   const owner = await loadOwner();
   const inspect = owner.inspectOwnedBackgroundDispatch || owner.inspectBackgroundDispatch;
   const attempt = task.execution_attempt || 0;

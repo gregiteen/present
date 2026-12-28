@@ -62,3 +62,17 @@ it('compares every active rule across admitted request windows', async () => {
   expect(seen.map(rule => rule.id).sort()).toEqual(directives.map(rule => `local:${rule.slug}`).sort());
   expect(seen.every(rule => rule.directive.endsWith(rule.id.replace('local:guide-', 'End ')))).toBe(true);
 });
+
+it('does not auto-tag unrouted global lesson rules context:universal unless allowUniversal is explicitly true', async () => {
+  const vault = path.join(brain, 'memory-vault');
+  const first = await rememberLessonRule('Keep build logs concise.', {
+    brainDir: brain, sharedBrain: brain, sourceRef: 's/turns/1-2', hold: true,
+  });
+  const second = await rememberLessonRule('Never expose secrets in logs.', {
+    brainDir: brain, sharedBrain: brain, sourceRef: 's/turns/3-4', hold: true, allowUniversal: true,
+  });
+  const nodes = loadNodes(vault);
+  const bySlug = new Map(nodes.map(node => [node.slug, node]));
+  expect(bySlug.get(first.slug).tags).toEqual(['lesson-review']);
+  expect(bySlug.get(second.slug).tags).toEqual(['lesson-review', 'context:universal']);
+});

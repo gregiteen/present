@@ -114,9 +114,8 @@ async function runPendingConciseRules(brainDir, { limit = Infinity, reason, pers
   const vault = path.join(brainDir, 'memory-vault');
   const pending = getNodes(vault).filter(node => activeConciseRule(node) && !currentConciseReview(node)).slice(0, limit);
   if (pending.length && !reason) {
-    const { callIncludedPlanRuntime } = await import('./runtime.mjs');
-    const { reviewWithFallback } = await import('./review-model.mjs');
-    reason = (prompt, system) => reviewWithFallback(prompt, system, { primary: callIncludedPlanRuntime });
+    const { callReviewModel } = await import('./review-model.mjs');
+    reason = (prompt, system) => callReviewModel(prompt, system);
   }
   const options = { reason, persist: persist || ((node, review) => persistReview(vault, node, review)) };
   let processed = 0;

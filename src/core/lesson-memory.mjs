@@ -20,7 +20,8 @@ export const DUPLICATE_RULE_EXIT_CODE = 3;
 
 /** Save a standing lesson in its review brain using the same rule guard as remember. */
 export async function rememberLessonRule(content, { brainDir, title, sourceRef, messages, hold = false,
-  reason, sharedBrain = globalBrainDirFor(), projectRoot, routes = [], draftDecision, contradictionOptions } = {}) {
+  reason, sharedBrain = globalBrainDirFor(), projectRoot, routes = [], draftDecision, contradictionOptions,
+  allowUniversal = false } = {}) {
   if (typeof content !== 'string' || !content.trim()) throw new Error('Lesson rule has no content');
   const agentDir = path.resolve(brainDir, '../..');
   if (path.resolve(agentDir, 'skills', 'total-recall') !== path.resolve(brainDir)) throw new Error('Lesson remember requires a standard brain path');
@@ -35,7 +36,7 @@ export async function rememberLessonRule(content, { brainDir, title, sourceRef, 
     status: hold ? 'draft' : 'active', body: content, // A lesson rule is a directive scoped where it was reviewed: routes go to the skill and a
     // repo review stays in that repo's brain. Never blanket every rule with context:universal —
     // that is what leaks repo-specific lessons into every other repository's capsule.
-    tags: routes.length ? ['lesson-review'] : (isGlobal ? ['lesson-review', 'context:universal'] : ['lesson-review']),
+    tags: allowUniversal === true && isGlobal && !routes.length ? ['lesson-review', 'context:universal'] : ['lesson-review'],
     routes_to_skills: routes, modality: 'should', confidence: 1, importance: 3,
     source: { type: 'remember-cli', session_id: sourceRef, evidence_count: messages?.length || 1, capture: 'self' },
     ...(messages?.length && { x_citations: [lessonCitation(sourceRef, messages, 'equivalent', content)] }),
@@ -102,7 +103,7 @@ Return JSON {"id":null} for a new directive or {"id":"copied rule ID","relations
 
 async function matchLessonRule({ content, title, known, isGlobal, repo, reason }) {
   if (!known.length) return null;
-  reason ||= (await import('./runtime.mjs')).callIncludedPlanRuntime;
+  reason ||= (await import('./review-model.mjs')).callReviewModel;
   const rules = known.map(item => ({ id: item.id, title: item.node.title, directive: ruleBody(item.node), project: item.node.project,
     modality: item.node.modality, applicability: (item.node.tags || []).filter(tag => tag.startsWith('context:')) }));
   const render = batch => JSON.stringify({ lesson: { content, title, scope: isGlobal ? 'global' : repo }, rules: batch });

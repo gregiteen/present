@@ -132,3 +132,20 @@ it('expires stale pending lesson reviews through the CLI and reports expired cou
   expect(statusReport.queue.expired).toBe(1);
   expect(statusReport.queue.pending).toBe(0);
 });
+
+it('toggles lessons fixes and draft-only policy cleanly and surfaces both in status', () => {
+  expect(run(['fixes', '--help']).status).toBe(0);
+  expect(run(['draft-only', '--help']).status).toBe(0);
+  expect(run(['fixes', '--on', '--off']).status).toBe(1);
+  expect(run(['draft-only', '--bad']).status).toBe(1);
+
+  expect(JSON.parse(run(['fixes']).stdout)).toMatchObject({ fixesEnabled: false });
+  expect(JSON.parse(run(['draft-only']).stdout)).toMatchObject({ holdWrites: false });
+
+  expect(JSON.parse(run(['fixes', '--on']).stdout)).toMatchObject({ fixesEnabled: true });
+  expect(JSON.parse(run(['draft-only', '--on']).stdout)).toMatchObject({ holdWrites: true });
+  expect(JSON.parse(run(['status']).stdout)).toMatchObject({ fixesEnabled: true, holdWrites: true });
+
+  expect(JSON.parse(run(['fixes', '--off']).stdout)).toMatchObject({ fixesEnabled: false });
+  expect(JSON.parse(run(['status']).stdout)).toMatchObject({ fixesEnabled: false, holdWrites: true });
+});

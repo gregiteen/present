@@ -108,6 +108,28 @@ export function setLessonFixHolds(brainDir, folders, held) {
   return config.fixHoldPaths;
 }
 
+/** Automatic Lesson Fix background coding jobs default to OFF unless explicitly enabled. */
+export function isLessonFixesEnabled(brainDir) {
+  if (!brainDir) return false;
+  return readLessonControl(brainDir).fixesEnabled === true;
+}
+
+export function setLessonFixesEnabled(brainDir, enabled) {
+  const config = readLessonControl(brainDir);
+  config.fixesEnabled = Boolean(enabled);
+  fs.mkdirSync(path.dirname(controlFile(brainDir)), { recursive: true });
+  atomicWrite(controlFile(brainDir), JSON.stringify(config, null, 2) + '\n');
+  return config.fixesEnabled;
+}
+
+export function setLessonHoldWrites(brainDir, holdWrites) {
+  const config = readLessonControl(brainDir);
+  config.holdWrites = Boolean(holdWrites);
+  fs.mkdirSync(path.dirname(controlFile(brainDir)), { recursive: true });
+  atomicWrite(controlFile(brainDir), JSON.stringify(config, null, 2) + '\n');
+  return config.holdWrites;
+}
+
 export function lessonFixHeld(task, folders) {
   const cwd = task.payload?.cwd;
   if (!['lesson-fix', 'cli-curator'].includes(task.executor) || !cwd || task.execution_job) return false;

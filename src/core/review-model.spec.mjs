@@ -23,11 +23,22 @@ test('reviewWithFallback falls back to the direct model when the primary fails',
   assert.equal(out, '{"contradicts":[]}');
 });
 
-test('reviewWithFallback throws the primary error when both paths fail', async () => {
+test('reviewWithFallback throws combined primary and fallback errors and preserves code/retryAfterMs when both paths fail', async () => {
   await assert.rejects(() => reviewWithFallback('p', 's', {
-    primary: async () => { throw new Error('primary-down'); },
-    invokeInference: async () => { throw new Error('fallback-down'); },
-  }), /primary-down/);
+    primary: async () => {
+      const err = new Error('primary-down');
+      err.code = 'REASONING_DEFERRED';
+      err.retryAfterMs = 90_000;
+      throw err;
+    },
+    invokeInference: async () => { throw new Error('No profile for total-recall/lessons'); },
+  }), (err) => {
+    assert.match(err.message, /primary-down/);
+    assert.match(err.message, /No profile for total-recall\/lessons/);
+    assert.equal(err.code, 'REASONING_DEFERRED');
+    assert.equal(err.retryAfterMs, 90_000);
+    return true;
+  });
 });
 
 test('callReviewModel sends the system message and requires text', async () => {

@@ -7,7 +7,7 @@ import { detectProjectBrain } from '../core/brain-locate.mjs';
 import { isBrainEnabled } from '../core/brain-registry.mjs';
 import { tickLessons, enqueueSessionReviews, replayCancelledReviews, expireStaleLessonReviews, isExpiredLessonReview, resolveLessonQueueMaxAgeMs, LESSON_PAUSE_CANCELLATION } from '../core/lessons.mjs';
 import { expireStaleLessonQueues } from '../core/lesson-scheduling.mjs';
-import { isInternalJobEnv, isAutomaticLessonTask, isLessonsPaused, lessonsHeldUntil, lessonReviewHealth, readLessonControl, setLessonFixHolds, setLessonsPaused } from '../core/internal-sessions.mjs';
+import { isInternalJobEnv, isAutomaticLessonTask, isLessonFixesEnabled, isLessonsPaused, lessonsHeldUntil, lessonReviewHealth, readLessonControl, setLessonFixesEnabled, setLessonFixHolds, setLessonHoldWrites, setLessonsPaused } from '../core/internal-sessions.mjs';
 import { listTasks, cancelTask, resolveQueueDir } from '../core/task-envelope.mjs';
 import { lessonOperatorQuestions, lessonPlacementCounts, readLessonPlacement, runCapacityGatedLessonAudit, settleLessonPlacement } from '../core/lesson-placement.mjs';
 import { loadRuntimeConfig } from '../core/runtime.mjs';
@@ -48,7 +48,33 @@ export default async function lessons(args) {
   const { layer, remainingArgs } = parseLayerFlag(args);
   const [command, ...flags] = remainingArgs;
   if (!command || flags.includes('--help') || ['--help', '-h'].includes(command)) {
-    console.log('Usage: total-recall lessons tick|session-end|scan [--session ID] [--transcript PATH] [--harness ID] [--interval N] [--hold]\n       total-recall lessons pause [--cancel-pending] | resume | status [--global]\n       total-recall lessons sweep [--apply] [--max-age-minutes N] [--limit N] [--global]\n       total-recall lessons expire [--max-age-hours N] [--all-brains] [--global|--project]\n       total-recall lessons audit [--limit N] [--all-brains] [--global|--project]\n       total-recall lessons placement <id> [--global|--project]\n       total-recall lessons replay [--apply] [--limit N] [--global]\n       total-recall lessons consolidate [--apply] [--global|--project]\n       total-recall lessons curate [--on|--off] [--all-repos] [--apply] [--force] [--target ID|PATH] [--kind plugin|repo] [--interval-hours N] [--global]\n       total-recall lessons hold-fixes|resume-fixes <absolute workspace>... [--global]\nHooks pass JSON on stdin. Stop queues completed turn ranges; session-end queues the remaining turns. scan reviews locally ingested sessions.\npause stops queueing and running automatic lesson reviews; --cancel-pending cancels queued automatic lesson work.\nsweep archives review work older than the window and queues its batched audit against the current code; preview by default.\nexpire archives stale pending lesson reviews older than lessonQueueMaxAgeHours (default 30m).\naudit runs capacity-gated HEAD-code verification for expired/pending lesson reviews and lesson fixes.\nreplay previews recovery from retained transcripts. --apply resumes up to N recoverable reviews (default 50).\ncurate manages composable-cli owned CLI curation (toggled OFF by default across all repos); --on/--off toggles it; --apply enqueues due enabled runs; --force explicitly requests a pass.');
+    console.log('Usage: total-recall lessons tick|session-end|scan [--session ID] [--transcript PATH] [--harness ID] [--interval N] [--hold]\n       total-recall lessons pause [--cancel-pending] | resume | status [--global]\n       total-recall lessons fixes [--on|--off] [--global|--project]\n       total-recall lessons draft-only [--on|--off] [--global|--project]\n       total-recall lessons sweep [--apply] [--max-age-minutes N] [--limit N] [--global]\n       total-recall lessons expire [--max-age-hours N] [--all-brains] [--global|--project]\n       total-recall lessons audit [--limit N] [--all-brains] [--global|--project]\n       total-recall lessons placement <id> [--global|--project]\n       total-recall lessons replay [--apply] [--limit N] [--global]\n       total-recall lessons consolidate [--apply] [--global|--project]\n       total-recall lessons curate [--on|--off] [--all-repos] [--apply] [--force] [--target ID|PATH] [--kind plugin|repo] [--interval-hours N] [--global]\n       total-recall lessons hold-fixes|resume-fixes <absolute workspace>... [--global]\nHooks pass JSON on stdin. Stop queues completed turn ranges; session-end queues the remaining turns. scan reviews locally ingested sessions.\npause stops queueing and running automatic lesson reviews; --cancel-pending cancels queued automatic lesson work.\nfixes manages automatic Lesson Fix coding job dispatch (OFF by default); draft-only toggles holdWrites so extracted rules stay in draft.\nsweep archives review work older than the window and queues its batched audit against the current code; preview by default.\nexpire archives stale pending lesson reviews older than lessonQueueMaxAgeHours (default 30m).\naudit runs capacity-gated HEAD-code verification for expired/pending lesson reviews and lesson fixes.\nreplay previews recovery from retained transcripts. --apply resumes up to N recoverable reviews (default 50).\ncurate manages composable-cli owned CLI curation (toggled OFF by default across all repos); --on/--off toggles it; --apply enqueues due enabled runs; --force explicitly requests a pass.');
+    return;
+  }
+  if (command === 'fixes') {
+    const unknown = flags.find(flag => !['--on', '--off', '--json'].includes(flag));
+    if (unknown) throw new Error(`Invalid lessons fixes option: ${unknown}`);
+    if (flags.includes('--on') && flags.includes('--off')) throw new Error('Specify either --on or --off, not both');
+    const brainDir = resolveBrainDir(layer);
+    const fixesEnabled = flags.includes('--on')
+      ? setLessonFixesEnabled(brainDir, true)
+      : flags.includes('--off')
+        ? setLessonFixesEnabled(brainDir, false)
+        : isLessonFixesEnabled(brainDir);
+    console.log(JSON.stringify({ brainDir, fixesEnabled }));
+    return;
+  }
+  if (command === 'draft-only') {
+    const unknown = flags.find(flag => !['--on', '--off', '--json'].includes(flag));
+    if (unknown) throw new Error(`Invalid lessons draft-only option: ${unknown}`);
+    if (flags.includes('--on') && flags.includes('--off')) throw new Error('Specify either --on or --off, not both');
+    const brainDir = resolveBrainDir(layer);
+    const holdWrites = flags.includes('--on')
+      ? setLessonHoldWrites(brainDir, true)
+      : flags.includes('--off')
+        ? setLessonHoldWrites(brainDir, false)
+        : readLessonControl(brainDir).holdWrites === true;
+    console.log(JSON.stringify({ brainDir, holdWrites }));
     return;
   }
   if (command === 'consolidate') {
@@ -206,8 +232,10 @@ export default async function lessons(args) {
       reviewHealth: lessonReviewHealth(readLessonControl(brainDir), listTasks(resolveQueueDir(brainDir), { status: 'pending' })),
     } : {};
     const queueMaxAgeHours = resolveLessonQueueMaxAgeMs(brainDir) / 3_600_000;
+    const control = readLessonControl(brainDir);
     console.log(JSON.stringify({ brainDir, paused: isLessonsPaused(brainDir), heldUntil: lessonsHeldUntil(brainDir),
-      queueMaxAgeHours, fixHoldPaths: readLessonControl(brainDir).fixHoldPaths || [], queue, ...placements }));
+      fixesEnabled: isLessonFixesEnabled(brainDir), holdWrites: control.holdWrites === true,
+      queueMaxAgeHours, fixHoldPaths: control.fixHoldPaths || [], queue, ...placements }));
     if (queue.failed.length) process.exitCode = 1;
     return;
   }

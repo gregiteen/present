@@ -144,9 +144,8 @@ export async function runQueuedRuleMergeReview(task, { reason } = {}) {
   const active = nodes.filter(node => activeConciseRule(node) && ruleAppliesToRepo(node, repo));
   const vector = ruleVectors(brainDir, globalDir);
   if (!reason) {
-    const { callIncludedPlanRuntime } = await import('./runtime.mjs');
-    const { reviewWithFallback } = await import('./review-model.mjs');
-    reason = (prompt, system) => reviewWithFallback(prompt, system, { primary: callIncludedPlanRuntime });
+    const { callReviewModel } = await import('./review-model.mjs');
+    reason = (prompt, system) => callReviewModel(prompt, system);
   }
   try {
     const { total, reviewed } = await reviewRuleMergeBatch(brainDir, active, { vector, reason });
