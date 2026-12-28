@@ -220,4 +220,16 @@ describe('native plugin SSSS state', () => {
     expect(() => new PluginStateStore(file, 'deploy').read({})).toThrow(/real directory/);
     expect(() => new PluginStateStore(file, '../deploy')).toThrow(/identity/);
   });
+  it('writes state asynchronously without blocking the event loop and enforces CAS version checks', async () => {
+    const file = fixture(), one = new PluginStateStore(file, 'auth'), two = new PluginStateStore(file, 'auth');
+    one.read({}); two.read({});
+    let ticks = 0;
+    const timer = setInterval(() => { ticks += 1; }, 2);
+    const receipt = await one.writeAsync({ count: 1 });
+    clearInterval(timer);
+    expect(receipt.success).toBe(true);
+    expect(ticks).toBeGreaterThanOrEqual(1);
+    expect(new PluginStateStore(file, 'auth').read(null)).toEqual({ count: 1 });
+    await expect(two.writeAsync({ count: 2 })).rejects.toThrow(/version conflict/);
+  });
 });

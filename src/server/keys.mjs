@@ -9,7 +9,7 @@ const { createKeyStore } = await loadPluginModule('auth', 'access-keys');
  * `AGENT_DIR` alone. Anything that mints a token a *server* must accept has to
  * use this store — see `keyStoreFor`.
  */
-export const { ALL_SCOPES, KNOWN_SCOPES, normalizeScopes, isExpiredKey, keyHasScope, keyHasAnyScope, loadKeys, issueKey, revokeKey, recordKeyUsage, isValidToken, findValidKeyByToken, loadRoles, setRole, listKeyUsage, recordKeyOutcome } = createKeyStore({ brainDir });
+export const { ALL_SCOPES, KNOWN_SCOPES, normalizeScopes, isExpiredKey, keyHasScope, keyHasAnyScope, loadKeys, issueKey, revokeKey, recordKeyUsage, recordKeyUsageAsync, isValidToken, findValidKeyByToken, loadRoles, setRole, listKeyUsage, recordKeyOutcome, recordKeyOutcomeAsync } = createKeyStore({ brainDir });
 
 /**
  * A key store bound to an explicit brain directory.

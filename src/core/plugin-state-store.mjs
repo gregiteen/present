@@ -98,6 +98,8 @@ function safeRoot(root, create = false) {
   if (!stat && create) fs.mkdirSync(root, { recursive: true, mode: 0o700 });
   return stat || create;
 }
+const readSnapshotCache = new Map();
+
 function readCurrent(root, relative, plugin) {
   if (!safeRoot(root)) return null;
   const parent = path.join(root, plugin);
@@ -105,15 +107,28 @@ function readCurrent(root, relative, plugin) {
   if (pstat && (pstat.isSymbolicLink() || !pstat.isDirectory())) throw new Error('Unsafe plugin namespace');
   const target = path.join(root, relative);
   const stat = fs.lstatSync(target, { throwIfNoEntry: false });
-  if (!stat) return null;
+  if (!stat) {
+    readSnapshotCache.delete(target);
+    return null;
+  }
   if (stat.isSymbolicLink() || !stat.isFile()) throw new Error('Unsafe plugin state document');
   const content = fs.readFileSync(target, 'utf8');
+  const cached = readSnapshotCache.get(target);
+  if (cached && cached.plugin === plugin && cached.content === content) {
+    return { data: cached.data, value: structuredClone(cached.value), version: cached.version };
+  }
   const check = validator.validateDocument(content);
   if (!check.valid) throw new Error(`Invalid SSSS plugin state: ${check.errors.join('; ')}`);
   const parsed = parseDocument(content);
   if (!['plugin-store:state', 'plugin-store:ledger'].includes(parsed.data.type) || parsed.data.plugin !== plugin) throw new Error('Plugin state ownership mismatch');
   const value = parsed.data.format === 'jsonl' ? parsed.body.split('\n').filter(s => s.trim()).map(s => JSON.parse(s)) : JSON.parse(parsed.body);
-  return { data: parsed.data, value, version: crypto.createHash('sha256').update(content).digest('hex') };
+  const version = crypto.createHash('sha256').update(content).digest('hex');
+  if (readSnapshotCache.size >= 256) {
+    const oldest = readSnapshotCache.keys().next().value;
+    if (oldest !== undefined) readSnapshotCache.delete(oldest);
+  }
+  readSnapshotCache.set(target, { plugin, content, data: parsed.data, value: structuredClone(value), version });
+  return { data: parsed.data, value, version };
 }
 
 /** Asynchronous native kernel entry. This is not exposed as a public server route. */
@@ -230,28 +245,109 @@ function nativeWrite(request) {
   return JSON.parse(child.stdout);
 }
 
-/** The same worker as nativeWrite, off the caller's thread. */
+let stateDaemon = null;
+let daemonSeq = 0;
+
+function ensureStateDaemon() {
+  if (stateDaemon && !stateDaemon.closed) return stateDaemon;
+  const child = spawn(process.execPath, [worker, '--native-state-daemon'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { PATH: process.env.PATH || '', NODE_NO_WARNINGS: '1' },
+  });
+  const pending = new Map();
+  let buffer = '';
+  let stderr = '';
+  let idleTimer = null;
+  const entry = {
+    child,
+    pending,
+    closed: false,
+    ref() {
+      if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+      child.ref();
+      child.stdout?.ref?.();
+      child.stderr?.ref?.();
+    },
+    unrefIfIdle() {
+      if (pending.size > 0 || entry.closed) return;
+      child.unref();
+      child.stdin?.unref?.();
+      child.stdout?.unref?.();
+      child.stderr?.unref?.();
+      if (!idleTimer) {
+        idleTimer = setTimeout(() => entry.terminate(), 15000);
+        idleTimer.unref?.();
+      }
+    },
+    terminate(reason) {
+      if (entry.closed) return;
+      entry.closed = true;
+      if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
+      if (stateDaemon === entry) stateDaemon = null;
+      try { child.stdin?.end(); } catch {}
+      try { child.kill('SIGKILL'); } catch {}
+      const err = new Error(reason || stderr.trim() || 'Native SSSS worker failed');
+      for (const [, slot] of pending) {
+        clearTimeout(slot.timer);
+        slot.reject(err);
+      }
+      pending.clear();
+    },
+  };
+  child.stdout.setEncoding('utf8').on('data', chunk => {
+    buffer += chunk;
+    if (buffer.length > WORKER_BUFFER_BYTES) {
+      entry.terminate('Native SSSS worker output exceeds limit');
+      return;
+    }
+    let nl;
+    while ((nl = buffer.indexOf('\n')) !== -1) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      if (!line) continue;
+      let msg;
+      try { msg = JSON.parse(line); } catch { continue; }
+      const slot = pending.get(msg.id);
+      if (!slot) continue;
+      pending.delete(msg.id);
+      clearTimeout(slot.timer);
+      if (msg.ok) slot.resolve(msg.result);
+      else slot.reject(new Error(msg.error || 'Native SSSS worker failed'));
+      entry.unrefIfIdle();
+    }
+  });
+  child.stderr.setEncoding('utf8').on('data', chunk => {
+    if (stderr.length < 65536) stderr += chunk;
+  });
+  child.stdin.on('error', () => {});
+  child.on('error', err => entry.terminate(err?.message || 'Native SSSS daemon error'));
+  child.on('close', (code, signal) => entry.terminate(stderr.trim() || `Native SSSS worker failed (${signal || code})`));
+  entry.unrefIfIdle();
+  stateDaemon = entry;
+  return entry;
+}
+
+/** The same worker as nativeWrite, off the caller's thread via a warm stripped-env worker. */
 function nativeWriteAsync(request) {
   assertLegacySsssWriter('native plugin state worker');
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [worker, '--native-state-worker'], {
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: { PATH: process.env.PATH || '', NODE_NO_WARNINGS: '1' },
-    });
-    let stdout = '', stderr = '', settled = false;
-    const settle = (fn, arg) => { if (!settled) { settled = true; clearTimeout(timer); fn(arg); } };
-    const timer = setTimeout(() => { child.kill('SIGKILL'); settle(reject, new Error('Native SSSS worker timed out')); }, WORKER_TIMEOUT_MS);
-    const overflow = () => { child.kill('SIGKILL'); settle(reject, new Error('Native SSSS worker output exceeds limit')); };
-    child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk; if (stdout.length > WORKER_BUFFER_BYTES) overflow(); });
-    child.stderr.setEncoding('utf8').on('data', chunk => { if (stderr.length < WORKER_BUFFER_BYTES) stderr += chunk; });
-    child.on('error', error => settle(reject, error));
-    // A worker that dies early closes stdin; its exit status carries the failure.
-    child.stdin.on('error', () => {});
-    child.on('close', (code, signal) => {
-      if (code !== 0) return settle(reject, new Error(stderr.trim() || `Native SSSS worker failed (${signal || code})`));
-      try { settle(resolve, JSON.parse(stdout)); } catch (error) { settle(reject, error); }
-    });
-    child.stdin.end(JSON.stringify(request));
+    const daemon = ensureStateDaemon();
+    const id = ++daemonSeq;
+    const timer = setTimeout(() => {
+      daemon.pending.delete(id);
+      daemon.terminate('Native SSSS worker timed out');
+      reject(new Error('Native SSSS worker timed out'));
+    }, WORKER_TIMEOUT_MS);
+    daemon.pending.set(id, { resolve, reject, timer });
+    daemon.ref();
+    try {
+      daemon.child.stdin.write(JSON.stringify({ id, request }) + '\n');
+    } catch (error) {
+      clearTimeout(timer);
+      daemon.pending.delete(id);
+      daemon.unrefIfIdle();
+      reject(error);
+    }
   });
 }
 
@@ -335,6 +431,14 @@ export class PluginStateStore {
     this.version = result.version;
     return result.receipt;
   }
+  /** Write state without blocking the event loop. Enforces the same CAS version check as write(). */
+  async writeAsync(value, options = {}) {
+    if (this.version === undefined) this.read(null);
+    const result = await nativeWriteAsync({ file: this.file, plugin: this.plugin, action: 'write', value,
+      expectedVersion: this.version, idempotencyKey: options.idempotencyKey, format: options.format });
+    this.version = result.version;
+    return result.receipt;
+  }
   append(value, options = {}) {
     const result = nativeWrite({ file: this.file, plugin: this.plugin, action: 'append', value, idempotencyKey: options.idempotencyKey });
     this.version = result.version;
@@ -353,4 +457,32 @@ if (process.argv[1] === worker && process.argv[2] === '--native-state-worker') {
   for await (const chunk of process.stdin) { input += chunk; if (input.length > 16 * 1024 * 1024) throw new Error('Plugin state input exceeds limit'); }
   try { process.stdout.write(JSON.stringify(await executePluginState(JSON.parse(input)))); }
   catch (error) { process.stderr.write(error.message); process.exitCode = 1; }
+} else if (process.argv[1] === worker && process.argv[2] === '--native-state-daemon') {
+  let buf = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', chunk => {
+    buf += chunk;
+    if (buf.length > WORKER_BUFFER_BYTES) {
+      process.stderr.write('Plugin state input exceeds limit');
+      process.exit(1);
+    }
+    let nl;
+    while ((nl = buf.indexOf('\n')) !== -1) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line) continue;
+      void (async () => {
+        let id = null;
+        try {
+          const parsed = JSON.parse(line);
+          id = parsed.id;
+          const result = await executePluginState(parsed.request);
+          process.stdout.write(JSON.stringify({ id, ok: true, result }) + '\n');
+        } catch (error) {
+          process.stdout.write(JSON.stringify({ id, ok: false, error: error?.message || String(error) }) + '\n');
+        }
+      })();
+    }
+  });
+  process.stdin.on('end', () => process.exit(0));
 }

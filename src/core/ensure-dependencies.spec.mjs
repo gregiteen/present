@@ -168,6 +168,34 @@ describe('ensureDependencies', () => {
     expect(await ensure()).toMatchObject({ok:false,trigger:'atomic-repair-unavailable'});
     expect(run).not.toHaveBeenCalled();
   });
+  it('recognizes a peer-only pnpm shared projection when autoInstallPeers is true and rejects arbitrary unlocked peers',async()=>{
+    const manifest={name:'peer-plugin-fixture',version:'0.1.9',packageManager:'pnpm@12.29.0',peerDependencies:{'@gregiteen/ssss-cli':'0.18.0','total-recall-brain':'3.52.45'}};
+    write('package.json',manifest);
+    write('pnpm-workspace.yaml','nodeLinker: isolated\nvirtualStoreType: global\npackageImportMethod: auto\n');
+    const lock='lockfileVersion: "9.0"\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\nimporters:\n  .:\n    dependencies:\n      "@gregiteen/ssss-cli":\n        specifier: 0.18.0\n        version: 0.18.0\n      total-recall-brain:\n        specifier: 3.52.45\n        version: 3.52.45(6d1dce0f160f014e63848870e903bde3)\n';
+    write('pnpm-lock.yaml',lock);
+    const store=file('test-store/v11');
+    const ssssTarget=path.join(store,'links','ssss','node_modules','@gregiteen','ssss-cli');
+    const trTarget=path.join(store,'links','tr','node_modules','total-recall-brain');
+    fs.mkdirSync(ssssTarget,{recursive:true});
+    fs.mkdirSync(trTarget,{recursive:true});
+    fs.writeFileSync(path.join(ssssTarget,'package.json'),JSON.stringify({name:'@gregiteen/ssss-cli',version:'0.18.0'}));
+    fs.writeFileSync(path.join(trTarget,'package.json'),JSON.stringify({name:'total-recall-brain',version:'3.52.45'}));
+    fs.mkdirSync(file('node_modules/.pnpm'),{recursive:true});
+    fs.mkdirSync(file('node_modules/@gregiteen'),{recursive:true});
+    fs.symlinkSync(ssssTarget,file('node_modules/@gregiteen/ssss-cli'),'dir');
+    fs.symlinkSync(trTarget,file('node_modules/total-recall-brain'),'dir');
+    write('node_modules/.pnpm/lock.yaml',lock);
+    write('node_modules/.modules.yaml',{packageManager:'pnpm@12.29.0',nodeLinker:'isolated',storeDir:store,virtualStoreDir:path.join(store,'links'),included:{dependencies:true,devDependencies:true,optionalDependencies:true},pendingBuilds:[]});
+    expect(await pnpmSharedTreeMatchesLock(root,manifest,()=>({configured:false}))).toBe(true);
+    expect(await ensure()).toMatchObject({status:'current',trigger:'pnpm-shared-tree-record'});
+    expect(run).not.toHaveBeenCalled();
+    // Without autoInstallPeers, undeclared dependencies in the lock must still be rejected.
+    const noAutoLock=lock.replace('autoInstallPeers: true','autoInstallPeers: false');
+    write('pnpm-lock.yaml',noAutoLock);
+    write('node_modules/.pnpm/lock.yaml',noAutoLock);
+    expect(await pnpmSharedTreeMatchesLock(root,manifest,()=>({configured:false}))).toBe(false);
+  });
   it('recognizes native project-store workspace metadata and checks every importer link',async()=>{
     const manifest={name:'fixture',version:'1.0.0',packageManager:'pnpm@12.29.0',dependencies:{dep:'^1.0.0'}};
     write('package.json',manifest);

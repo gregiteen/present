@@ -106,7 +106,20 @@ export async function pnpmSharedTreeMatchesLock(root, manifest, storage = depend
     if (String(project.lockfileVersion)!=='9.0' || !isDeepStrictEqual(project,installed)) return false;
     const importer=project.importers['.'];
     for (const field of ['dependencies','devDependencies','optionalDependencies']) {
-      const declared=manifest[field] || {}, locked=importer[field] || {};
+      const declared={...(manifest[field] || {})}, locked=importer[field] || {};
+      if (field === 'devDependencies') {
+        for (const [name, spec] of Object.entries(declared)) {
+          if (!Object.hasOwn(locked, name) && manifest.dependencies?.[name] === spec && Object.hasOwn(importer.dependencies ?? {}, name)) delete declared[name];
+        }
+      }
+      if (field === 'dependencies' && project.settings?.autoInstallPeers === true) {
+        for (const name of Object.keys(locked)) {
+          if (!Object.hasOwn(declared, name) && Object.hasOwn(manifest.peerDependencies ?? {}, name) &&
+              !Object.hasOwn(manifest.devDependencies ?? {}, name) && !Object.hasOwn(manifest.optionalDependencies ?? {}, name)) {
+            declared[name] = manifest.peerDependencies[name];
+          }
+        }
+      }
       if (Object.keys(declared).length !== Object.keys(locked).length) return false;
       for (const [name,spec] of Object.entries(declared)) {
         if (!/^(?:@[a-z0-9_.-]+\/)?[a-z0-9_.-]+$/i.test(name) || locked[name]?.specifier !== spec) return false;
