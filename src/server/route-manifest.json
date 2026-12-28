@@ -20,6 +20,18 @@
     "path": "/api/brains/:id/nodes"
   },
   {
+    "method": "DELETE",
+    "path": "/api/brand"
+  },
+  {
+    "method": "GET",
+    "path": "/api/brand"
+  },
+  {
+    "method": "PUT",
+    "path": "/api/brand"
+  },
+  {
     "method": "POST",
     "path": "/api/capture/:source"
   },

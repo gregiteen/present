@@ -15,7 +15,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import yaml from 'yaml';
 import { requireAuth, requireScope, loadSecurityConfig } from '../auth.mjs';
-import { BRAIN_DIR, CONFIG_DIR, serverError, badRequest } from './_shared.mjs';
+import { BRAIN_DIR, CONFIG_DIR, resolveVaultFromQuery, brainLabelForVault, serverError, badRequest } from './_shared.mjs';
+import { readBrandIdentity, writeBrandIdentity, resetBrandIdentity } from '../../core/brand-identity.mjs';
 import { loadRuntimeConfig } from '../../core/runtime.mjs';
 import { writeFileSecure } from '../../core/secure-file.mjs';
 import { authStoreDir } from '../../core/connection-token.mjs';
@@ -407,6 +408,62 @@ router.put('/api/config/:name', requireAuth, requireScope('config:write'), (req,
     res.json({ success: true });
   } catch (err) {
     if (err instanceof NotRegularFile) return res.status(409).json({ error: 'Config file is not a standalone regular file.' });
+    serverError(res, err);
+  }
+});
+
+/**
+ * GET /api/brand
+ * Public read of effective workspace brand identity (SSSS runtime override merged over Present defaults).
+ * Scoped strictly to the requested brain so Login/Onboarding reflect the active tenant without leaking peers.
+ */
+router.get('/api/brand', (req, res) => {
+  try {
+    const hasBrainParam = Boolean(req.query?.brain || req.headers?.['x-total-recall-brain']);
+    const vaultDir = resolveVaultFromQuery(req, { strict: hasBrainParam });
+    const identity = readBrandIdentity(vaultDir);
+    res.json({ ...identity, brain: brainLabelForVault(vaultDir) });
+  } catch (err) {
+    if (err?.status === 404 || err?.status === 409) {
+      return res.status(err.status).json({ error: err.message, code: err.code || undefined });
+    }
+    serverError(res, err);
+  }
+});
+
+/**
+ * PUT /api/brand
+ * Persist an allowlisted runtime brand override into the selected brain via the SSSS Core Contract.
+ */
+router.put('/api/brand', requireAuth, requireScope('config:write'), async (req, res) => {
+  try {
+    const hasBrainParam = Boolean(req.query?.brain || req.body?.brainId || req.headers?.['x-total-recall-brain']);
+    const vaultDir = resolveVaultFromQuery(req, { strict: hasBrainParam });
+    const { brainId: _ignored, ...patch } = req.body && typeof req.body === 'object' ? req.body : {};
+    const identity = await writeBrandIdentity(vaultDir, patch, { actor: req.auth?.subject || 'api' });
+    res.json({ success: true, ...identity, brain: brainLabelForVault(vaultDir) });
+  } catch (err) {
+    if (err?.status === 400 || err?.status === 404 || err?.status === 409) {
+      return res.status(err.status).json({ error: err.message, errors: err.errors });
+    }
+    serverError(res, err);
+  }
+});
+
+/**
+ * DELETE /api/brand
+ * Reset the selected brain's runtime brand override back to canonical Present defaults.
+ */
+router.delete('/api/brand', requireAuth, requireScope('config:write'), async (req, res) => {
+  try {
+    const hasBrainParam = Boolean(req.query?.brain || req.body?.brainId || req.headers?.['x-total-recall-brain']);
+    const vaultDir = resolveVaultFromQuery(req, { strict: hasBrainParam });
+    const identity = await resetBrandIdentity(vaultDir, { actor: req.auth?.subject || 'api' });
+    res.json({ success: true, ...identity, brain: brainLabelForVault(vaultDir) });
+  } catch (err) {
+    if (err?.status === 404 || err?.status === 409) {
+      return res.status(err.status).json({ error: err.message });
+    }
     serverError(res, err);
   }
 });

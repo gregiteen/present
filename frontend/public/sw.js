@@ -1,5 +1,7 @@
 /**
- * Total Recall — Service Worker
+ * Present (formerly Total Recall) — Service Worker
+ * Compatibility note: CACHE_NAME, API_CACHE, and IndexedDB `total-recall-sw`
+ * keep their legacy keys intentionally to preserve existing PWA offline queues on upgrade.
  *
  * Caching strategies:
  *   • App shell:      Pre-cached on install
@@ -60,9 +62,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Registry, owner modules and composed views use the current authenticated state.
+  // Registry, owner modules, runtime brand, and composed views use the current state.
   if (event.request.cache === 'no-store' || url.pathname.startsWith('/v1/') ||
-      /^\/api\/(?:brains|plugins|ui-chunks|layouts)(?:\/|$)/.test(url.pathname)) {
+      /^\/api\/(?:brains|plugins|ui-chunks|layouts|brand)(?:\/|$)/.test(url.pathname)) {
     return;
   }
 

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Total Recall",
+  "name": "Present",
   "version": "0.2.0",
-  "description": "Capture pages into your Total Recall brain, recall what you already know, and chat with it beside any tab.",
+  "description": "Capture pages into your Present brain, recall what you already know, and chat with it beside any tab.",
   "minimum_chrome_version": "116",
   "permissions": ["activeTab", "contextMenus", "sidePanel", "storage", "tabs"],
   "host_permissions": ["http://127.0.0.1:*/*", "http://localhost:*/*"],
@@ -11,7 +11,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "Open Total Recall",
+    "default_title": "Open Present",
     "default_icon": {
       "16": "icons/icon-16.png",
       "32": "icons/icon-32.png",
@@ -25,7 +25,7 @@
   "commands": {
     "_execute_action": {
       "suggested_key": { "default": "Alt+Shift+R" },
-      "description": "Open the Total Recall side panel"
+      "description": "Open the Present side panel"
     },
     "remember-page": {
       "suggested_key": { "default": "Alt+Shift+S" },
