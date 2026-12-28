@@ -32,14 +32,6 @@ describe('19 Bundled Default Plugin Homes & Auth Credential Boundary Audit (PR-L
     expect(DEFAULT_PLUGIN_IDS).toHaveLength(19);
     const summary = [];
 
-    // Tracked invariants-63143eaf remediation debt in bundled defaults (PR-LAUNCH-03):
-    // - wifi@0.1.8 ui/home.js: fixed in tr-plugin-wifi owner checkout (pending versioned 0.1.9 sync)
-    // - operator-alerts@1.1.21 ui/push.js: Web Push pairing sub-panel (Home ui/home.js itself is clean)
-    const TRACKED_CREDENTIAL_EXCEPTIONS = new Set([
-      'operator-alerts:ui/push.js',
-      'wifi:ui/home.js',
-    ]);
-
     const violations = [];
     for (const id of DEFAULT_PLUGIN_IDS) {
       const dir = resolveDefaultPluginDir(id);
@@ -66,7 +58,7 @@ describe('19 Bundled Default Plugin Homes & Auth Credential Boundary Audit (PR-L
         if (matches.length) {
           passwordInputs += matches.length;
           const rel = path.relative(dir, file);
-          if (id !== 'auth' && !TRACKED_CREDENTIAL_EXCEPTIONS.has(`${id}:${rel}`)) {
+          if (id !== 'auth') {
             unexpectedFiles.push(rel);
           }
         }
