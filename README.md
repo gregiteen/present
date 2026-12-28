@@ -4,7 +4,7 @@ Current awareness, portable SSSS memory, and compiled instructions for coding ag
 
 Install the `total-recall-brain` package to get both the `present` and `total-recall` CLI commands (and choose your own custom assistant and CLI command alias during onboarding or `present setup`).
 
-[MIT license](LICENSE) · [Architecture](docs/ARCHITECTURE.md) · [SSSS](docs/SSSS.md) · [Release notes](docs/developer/CHANGELOG.md)
+[Quickstart & 60-second demo](docs/QUICKSTART.md) · [MIT license](LICENSE) · [Architecture](docs/ARCHITECTURE.md) · [SSSS](docs/SSSS.md) · [Release notes](docs/developer/CHANGELOG.md) · [Support](https://github.com/gregiteen/total-recall/issues)
 
 ## Install and use
 
