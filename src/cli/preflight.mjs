@@ -20,7 +20,7 @@ import { beginCodexAcknowledgment, checkCodexReceipt, confirmCodexAcknowledgment
 import { AGY_MAX_CHUNK_BYTES, AGY_MAX_INLINE_BYTES, INLINE_CAP_BYTES, agyEnvSession, clearAgyDelivery, deliverAgyPart, readAgyPending, stageAgyAcknowledgment } from '../core/agy-preflight-delivery.mjs';
 
 const USAGE = `Usage: total-recall preflight <command>
-  ack --task "<task>" [--action read,edit,test] [--repo <name>] [--rules-only] [--json]   Record a receipt after context ready:true and rules verify, and print the capsule.
+  ack --task "<task>" [--action read,edit,test] [--repo <name>] [--rules-only] [--progressive] [--json]   Record a receipt after context ready:true and rules verify, and print the capsule.
                                                             A new task always prints the capsule. Prints one line instead only when this session
                                                             acknowledged the same task with the same rules and skills in the last 15 minutes
                                                             Restores missing or stale locked dependencies for edit/test actions
@@ -243,6 +243,7 @@ async function ack(args) {
   const actions = flag(args, '--action') || 'read,edit,test';
   const profile = flag(args, '--profile') || null;
   const rulesOnly = args.includes('--rules-only');
+  const progressive = args.includes('--progressive');
   const timeoutFlag = '--dependency-idle-timeout-ms';
   const timeoutValue = flag(args, timeoutFlag);
   const dependencyTimeout = timeoutValue === undefined ? undefined : Number(timeoutValue);
@@ -302,7 +303,7 @@ async function ack(args) {
   }
   if (caller?.codexNative && !codexCall) return printFailure(['Codex has no verified acknowledgment call in the current session.']);
   const plan = codexState ? (await import('../core/context-compiler.mjs')).planInstructionDelivery : null;
-  const result = acknowledge({ root, task, actions, rulesOnly, profile, maxAgeMs: await configuredMaxAgeMs(), session: caller?.session || (pagedMode ? agySession : null),
+  const result = acknowledge({ root, task, actions, rulesOnly, profile, progressive, maxAgeMs: await configuredMaxAgeMs(), session: caller?.session || (pagedMode ? agySession : null),
     deferSessionDelivery: Boolean(caller?.session && !codexState),
     deferReceipt: pagedMode,
     ...(codexState && { prepareDelivery: true, planDelivery: (current, skills) =>

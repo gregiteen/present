@@ -249,4 +249,21 @@ describe('context delivers skill rules (R-RB10)', () => {
     expect(matchRoutedSkills('ship package', '/work/repo', index, ['publish'])).toEqual(['code-quality', 'git']);
     expect(matchRoutedSkills('fix bug', '/work/repo', { plugin: {} }, ['read', 'edit', 'test'])).toEqual([]);
   });
+  it('supports context preload --help and progressive Stage 0/1/2 CLI cursor flow', async () => {
+    const tmp = (await import('node:fs')).mkdtempSync((await import('node:path')).join((await import('node:os')).tmpdir(), 'tr-ctx-prog-'));
+    brainConfig.projectRoot = tmp;
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await context(['preload', '--help']);
+      expect(log.mock.calls.at(-1)[0]).toContain('Usage: total-recall context preload');
+
+      await context(['deployment', '--action', 'read', '--progressive', '--cursor', 'cursor_test01', '--format', 'json']);
+      const s0 = JSON.parse(log.mock.calls.at(-1)[0]);
+      expect(s0.ready).toBe(true);
+      expect(s0.progressive).toMatchObject({ stage: 0, cursor: 'cursor_test01', completeRulesDelivered: true, nextStage: 1 });
+      expect(s0.context).toContain('Preserve records.');
+    } finally {
+      (await import('node:fs')).rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

@@ -297,8 +297,62 @@ describe('Lesson Review status in the capsule', () => {
   });
   it('leaves the rule set and its hash unchanged', async () => {
     const plain = await compile(null);
-    const withStatus = await compile({ state: 'paused' });
-    expect(withStatus.stats.rules_hash).toBe(plain.stats.rules_hash);
-    expect(Object.keys(withStatus.stats.rules_map)).toEqual(Object.keys(plain.stats.rules_map));
+    const withStatus = compileContext({ nodes: [rule], actions: ['read'], projectRoot: '/project', includeKnowledge: false, lessonReview: { state: 'paused' } });
+    expect((await withStatus).stats.rules_hash).toBe(plain.stats.rules_hash);
+    expect(Object.keys((await withStatus).stats.rules_map)).toEqual(Object.keys(plain.stats.rules_map));
+  });
+});
+
+describe('progressive 3-stage capsule compilation (PR-CAPSULE-PROG-01)', () => {
+  const ruleA = { slug: 'rule-a', category: 'invariants', status: 'active', body: 'Always preserve vault records.' };
+  const ruleB = { slug: 'rule-b', category: 'invariants', status: 'active', tags: ['context:action:edit'], body: 'Update five docs before editing.' };
+  const vaultFact = { slug: 'arch-note', category: 'facts', status: 'active', title: 'Progressive architecture note', body: 'Progressive capsules deliver required rules in Stage 0 and retrieval deltas in Stage 1.' };
+
+  it('delivers 100% of applicable required rules in Stage 0 and zero-duplicate retrieval deltas in Stages 1 and 2', async () => {
+    const stage0 = await compileContext({
+      query: 'progressive capsules architecture',
+      nodes: [ruleA, ruleB, vaultFact],
+      actions: ['read', 'edit'],
+      projectRoot: '/project',
+      semantic: false,
+      progressiveStage: 0,
+    });
+    expect(stage0.ready).toBe(true);
+    expect(stage0.counts.rules).toBe(2);
+    expect(stage0.context).toContain('Always preserve vault records.');
+    expect(stage0.context).toContain('Update five docs before editing.');
+    // Vault evidence is deferred out of Stage 0
+    expect(stage0.context).not.toContain('Progressive architecture note');
+    expect(stage0.progressive).toMatchObject({ stage: 0, stagesTotal: 3, completeRulesDelivered: true, nextStage: 1 });
+
+    const stage1 = await compileContext({
+      query: 'progressive capsules architecture',
+      nodes: [ruleA, ruleB, vaultFact],
+      actions: ['read', 'edit'],
+      projectRoot: '/project',
+      semantic: false,
+      progressiveStage: 1,
+      progressivePriorIds: stage0.progressive.deliveredIds,
+    });
+    // Stage 1 delivers the vault evidence delta without repeating Stage 0 rules
+    expect(stage1.context).toContain('Progressive architecture note');
+    expect(stage1.context).not.toContain('Always preserve vault records.');
+    expect(stage1.stats.rules_hash).toBe(stage0.stats.rules_hash);
+    expect(stage1.progressive).toMatchObject({ stage: 1, stagesTotal: 3, nextStage: 2 });
+
+    const stage2 = await compileContext({
+      query: 'progressive capsules architecture',
+      nodes: [ruleA, ruleB, vaultFact],
+      actions: ['read', 'edit'],
+      projectRoot: '/project',
+      semantic: false,
+      progressiveStage: 2,
+      progressivePriorIds: stage1.progressive.deliveredIds,
+    });
+    // Stage 2 does not repeat Stage 0 rules or Stage 1 vault evidence, and emits assumption verification hint
+    expect(stage2.context).not.toContain('Always preserve vault records.');
+    expect(stage2.context).not.toContain('Progressive architecture note');
+    expect(stage2.context).toContain('correct-my-assumptions');
+    expect(stage2.progressive).toMatchObject({ stage: 2, stagesTotal: 3, nextStage: null });
   });
 });

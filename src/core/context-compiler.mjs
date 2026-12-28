@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import { selectRules, selectSkillRules, assembleContext, curatedRules, ruleFingerprint, RULE_CATEGORIES, renderRule, currentConciseReview, conciseSourceHash, ruleBody } from './context-policy.mjs';
 import { generationOf } from './rule-source.mjs';
 import { retrieveTaskKnowledge, summarizeRetrieval } from './task-context.mjs';
-import { orderRules } from './rule-order.mjs';
+import { orderRules, lexicalRuleOrder } from './rule-order.mjs';
 import { inferMemoryLayer, memoryLayerRoutingWeight } from './memory-layers.mjs';
 import { taskSkillLayers } from './task-skills.mjs';
 import { collectEmergencyAttention } from './operational-attention.mjs';
@@ -21,6 +21,7 @@ import { presentAttention } from './present-attention.mjs';
 const DEFAULT_BUDGET = { total: 4000 };
 
 export const CONTEXT_PROFILES = Object.freeze(['full', 'delta', 'focused', 'mesh-worker', 'audit']);
+export const PROGRESSIVE_STAGES = Object.freeze([0, 1, 2]);
 
 export function resolveContextProfile(profileName = 'full', options = {}) {
   const profile = String(profileName || 'full').trim().toLowerCase();
@@ -152,8 +153,18 @@ export async function compileContext({
   project = null,
   // Metaharness on/off for this repository, read the same way the gate reads it.
   metaharness = null,
+  // Optional progressive stage (0 = full required rules + immediate attention/lexical CLI,
+  // 1 = hybrid vault evidence + specialist skills + semantic CLI delta,
+  // 2 = plugin/OpenWiki passages + assumption verification delta).
+  progressiveStage = null,
+  progressivePriorIds = null,
 } = {}) {
   const startTime = Date.now();
+  const stage = progressiveStage === null || progressiveStage === undefined ? null : Number(progressiveStage);
+  if (stage !== null && !PROGRESSIVE_STAGES.includes(stage)) {
+    throw new Error(`Unknown progressiveStage "${progressiveStage}". Expected one of: ${PROGRESSIVE_STAGES.join(', ')}`);
+  }
+  const priorDelivered = new Set(Array.isArray(progressivePriorIds) ? progressivePriorIds : (progressivePriorIds instanceof Set ? [...progressivePriorIds] : []));
   const resolvedProfile = resolveContextProfile(profile, { actions, budget, knowledgeOptions, includeLocalAttention, includeInstructionDelivery });
   actions = resolvedProfile.actions;
   const b = resolvedProfile.budget;
@@ -171,25 +182,58 @@ export async function compileContext({
   // R-31/R-34: the full set is always delivered; the order is Jev's verdict when the configured
   // Decision model is confident, and task-term overlap otherwise (uncertain ⇒ load).
   const selected = [...general, ...held];
-  const ordered = await orderRules(selected.map(node => ({
+  const selectedRuleItems = selected.map(node => ({
     id: `${node._layer || 'project'}:${node.slug}`,
     title: node.title || '',
     text: ruleBody(node),
-  })), { query, actions });
+  }));
+  // Under pressure retain one sourced passage and leave the rest available via recall.
+  // Never trim rules, skill text, project state or live operational attention.
+  const underPressure = estimateTokens(selected.map(n => renderRule(n)).join('\n\n---\n\n')) >= b.total;
+  const hasProjectScope = Boolean(includeLocalAttention && !globalScope && indexScopes?.some(scope => scope.layer === 'project'));
+
+  const ruleOrderPromise = stage !== null
+    ? Promise.resolve({ order: lexicalRuleOrder(selectedRuleItems, { query }), source: `lexical-stage${stage}` })
+    : orderRules(selectedRuleItems, { query, actions });
+
+  const knowledgePromise = (!includeKnowledge || stage === 0)
+    ? Promise.resolve({
+        contributions: [],
+        summary: { mode: stage === 0 && includeKnowledge ? 'deferred-stage1' : 'disabled', selected: 0 },
+        queryVector: null,
+      })
+    : retrieveTaskKnowledge({
+        query,
+        nodes: allNodes,
+        derivedDir,
+        indexScopes,
+        ...(underPressure ? { limit: 1 } : {}),
+        projectRoot,
+        actions,
+        semantic,
+        ...knowledgeOptions,
+        ...(stage === 1 ? { includeVault: true, includeProviders: false } : {}),
+        ...(stage === 2 ? { includeVault: false, includeProviders: true } : {}),
+      });
+
+  const pluginAttentionPromise = (hasProjectScope && (stage === null || stage === 0))
+    ? Promise.resolve(attentionProvider({ projectRoot, actions }))
+    : Promise.resolve([]);
+
+  const [ordered, knowledge, pluginAttentionItems] = await Promise.all([
+    ruleOrderPromise,
+    knowledgePromise,
+    pluginAttentionPromise,
+  ]);
+
   const byId = new Map(selected.map(node => [`${node._layer || 'project'}:${node.slug}`, node]));
   const rules = ordered.order.map(item => byId.get(item.id)).filter(Boolean);
   const required = rules.map(n => ({ id: `${n._layer || 'project'}:${n.slug}`, required: true,
     text: renderRule(n) }));
-  // Under pressure retain one sourced passage and leave the rest available via recall.
-  // Never trim rules, skill text, project state or live operational attention.
-  const underPressure = estimateTokens(required.map(rule => rule.text).join('\n\n---\n\n')) >= b.total;
-  const knowledge = includeKnowledge ? await retrieveTaskKnowledge({ query, nodes: allNodes, derivedDir, indexScopes,
-    ...(underPressure ? { limit: 1 } : {}),
-    projectRoot, actions, semantic, ...knowledgeOptions }) : { contributions: [], summary: { mode: 'disabled', selected: 0 }, queryVector: null };
 
   // CLI Semantic Index recommendations: top task-matched runnable CLI verbs
   let cliVerbContribution = null;
-  if (includeKnowledge && query && String(query).trim()) {
+  if (includeKnowledge && query && String(query).trim() && stage !== 2) {
     try {
       const { queryCliSemanticIndex } = await import('./cli-semantic-index.mjs');
       let guidance;
@@ -201,7 +245,7 @@ export async function compileContext({
         limit: 3,
         minScore: 0.25,
         actionableOnly: true,
-        queryEmbedding: knowledge.queryVector,
+        ...(stage === 0 ? { semantic: false, queryEmbedding: null } : { queryEmbedding: knowledge.queryVector }),
       });
       if (guidance) {
         cliVerbContribution = { id: 'cli:guidance', required: false, text: '### CLI guidance\n' + guidance };
@@ -214,7 +258,7 @@ export async function compileContext({
         });
         const mode = matchedVerbs.some(verb => Number.isFinite(verb.vectorScore)) ? 'hybrid' : 'lexical';
         cliVerbContribution = {
-          id: 'cli:recommended-verbs',
+          id: stage === 1 && mode === 'hybrid' ? 'cli:recommended-verbs:hybrid' : 'cli:recommended-verbs',
           required: false,
           text: `### Recommended task commands (${mode})\n${verbLines.join('\n')}\nUse command help for current arguments.`,
         };
@@ -228,24 +272,30 @@ export async function compileContext({
   const cliContributions = cliVerbContribution ? [cliVerbContribution] : [];
   const evidence = knowledge.summary.selected
     ? knowledge.contributions.map(item => ({ ...item, taskEvidence: true }))
-    : knowledge.contributions;
+    : (stage === 1 || stage === 2 ? [] : knowledge.contributions);
   const supporting = [...evidence, ...cliContributions];
+  if (stage === 2 && includeKnowledge) {
+    supporting.push({
+      id: 'vi:assumption-check-hint',
+      required: false,
+      text: `### Assumption & cutoff verification\nVerify runtime, launch, or mesh assumptions deterministically via \`total-recall correct-my-assumptions --repo ${path.basename(projectRoot)}\` and inspect shared verified facts via \`total-recall verifiable-intelligence facts\`.`,
+    });
+  }
   // Read the selected brain on every delivery. Alert data never participates in
   // rule revisions, tracked entry files, or memory/CLI index invalidation.
   // The caller has resolved enabled brain scopes; never consult unrelated brains.
   const alertScopes = indexScopes ?? (derivedDir ? [{ derivedDir, layer: globalScope ? 'global' : 'project' }] : []);
-  const liveAlerts = collectEmergencyAttention(alertScopes);
+  const liveAlerts = (stage === null || stage === 0) ? collectEmergencyAttention(alertScopes) : [];
   // Explicit local CLI opt-in only. HTTP and global-only callers cannot inherit
   // access to a private owner projection from a generic memory grant.
-  const localAttention = includeLocalAttention && !globalScope && indexScopes?.some(scope => scope.layer === 'project')
-    ? [...await attentionProvider({ projectRoot, actions })] : [];
+  const localAttention = [...pluginAttentionItems];
   // Only project-scoped local CLI requests may consume this owner snapshot.
   // Treat it as attention so preflight detects changes without revising policy.
-  if (consumer === 'cli' && includeLocalAttention && includeKnowledge && !globalScope &&
+  if ((stage === null || stage === 0) && consumer === 'cli' && includeLocalAttention && includeKnowledge && !globalScope &&
       !runtimeContext?.node && indexScopes?.some(scope => scope.layer === 'project')) {
-    localAttention.push(...presentProvider(query));
+    localAttention.push(...presentProvider(query, { projectRoot }));
   }
-  const lessonAttention = includeLocalAttention && !globalScope && indexScopes?.some(scope => scope.layer === 'project')
+  const lessonAttention = (hasProjectScope && (stage === null || stage === 0))
     ? await lessonAttentionProvider(rules, indexScopes) : [];
   const instructions = skills.map(({ skillId, scope, source, content }) => ({
     id: `skill:${scope}:${skillId}`, required: true,
@@ -255,13 +305,13 @@ export async function compileContext({
     instructions.unshift({ id: 'skill:installed:total-recall', required: true,
       text: `## Skill: total-recall (installed)\n\n${skillSelection.installedMain}` });
   }
-  if (skillSelection?.status === 'unavailable') {
+  if ((stage === null || stage === 0) && skillSelection?.status === 'unavailable') {
     supporting.push({ id: 'skill-manager:unavailable', text: `Skill Manager could not resolve task skills. ${skillSelection.detail}` });
   }
   // The project the agent is landing in: name/state, the five documents in one line each and
   // what comes next. The docs-first gate reads this brief instead of asking for a file read.
   let projectBrief;
-  if (project?.ok) {
+  if ((stage === null || stage === 0) && project?.ok) {
     const docLines = Object.entries(project.docs || {}).map(([kind, doc]) =>
       `- ${kind}: ${doc.present ? (doc.line || 'present') : 'missing'}${doc.digest ? ` [${doc.digest}]` : ''}`);
     supporting.push({
@@ -275,7 +325,7 @@ export async function compileContext({
     });
     projectBrief = supporting.at(-1).text;
   }
-  if (metaharness) {
+  if ((stage === null || stage === 0) && metaharness) {
     const state = ['enabled', 'paused', 'inactive'].includes(metaharness.state) ? metaharness.state : 'unknown';
     supporting.push({
       id: 'metaharness:status', retain: true,
@@ -286,7 +336,7 @@ export async function compileContext({
   }
   // A one-line status of the background review and how to use it, so the agent knows a review
   // is running and can flag a problem without leaving the repository.
-  if (lessonReview) {
+  if ((stage === null || stage === 0) && lessonReview) {
     const metaharnessPaused = metaharness?.state === 'paused';
     const state = lessonReview.state === 'paused'
       ? 'paused'
@@ -309,9 +359,45 @@ export async function compileContext({
   // Keep the startup skill ahead of long rule lists, including in paged acknowledgments.
   const startup = instructions.filter(item => item.id.endsWith(':total-recall'));
   const specialists = instructions.filter(item => !item.id.endsWith(':total-recall'));
-  const result = assembleContext([...startup, ...required, ...specialists, ...supporting.map(item => ({ ...item, retain: true })), ...liveAlerts, ...localAttention, ...lessonAttention, ...contributions], {
+  const passageFingerprint = item => `sha256:${crypto.createHash('sha256').update(String(item.text || '').trim()).digest('hex').slice(0, 24)}`;
+  const notYetDelivered = item => !priorDelivered.has(item.id) && !priorDelivered.has(passageFingerprint(item));
+
+  let assembledItems;
+  if (stage === 0) {
+    // Stage 0 delivers 100% of applicable required rules + startup skill + immediate operational/Present state.
+    assembledItems = [...startup, ...required, ...supporting.map(item => ({ ...item, retain: true })), ...liveAlerts, ...localAttention, ...lessonAttention, ...contributions];
+  } else if (stage === 1) {
+    // Stage 1 delivers unseen specialist skill bodies + hybrid vault evidence + upgraded semantic CLI verbs.
+    const deltaSpecialists = specialists.filter(notYetDelivered).map(item => ({ ...item, required: false, retain: true }));
+    const deltaSupporting = supporting.filter(item => item.id !== 'context:retrieval' && notYetDelivered(item)).map(item => ({ ...item, retain: true }));
+    assembledItems = [...deltaSpecialists, ...deltaSupporting];
+  } else if (stage === 2) {
+    // Stage 2 delivers unseen plugin/OpenWiki passages + cutoff-risk assumption verification hint.
+    const deltaSupporting = supporting.filter(item => item.id !== 'context:retrieval' && notYetDelivered(item)).map(item => ({ ...item, retain: true }));
+    assembledItems = deltaSupporting;
+  } else {
+    assembledItems = [...startup, ...required, ...specialists, ...supporting.map(item => ({ ...item, retain: true })), ...liveAlerts, ...localAttention, ...lessonAttention, ...contributions];
+  }
+
+  const result = assembleContext(assembledItems, {
     total: b.total, allowRequiredOverflow: true, includeSections: includeInstructionDelivery,
   });
+  if (stage !== null) {
+    const deliveredIds = [
+      ...priorDelivered,
+      ...assembledItems.map(item => item.id),
+      ...assembledItems.map(passageFingerprint),
+    ];
+    result.progressive = {
+      stage,
+      stagesTotal: PROGRESSIVE_STAGES.length,
+      completeRulesDelivered: stage === 0 || priorDelivered.size > 0,
+      deltaCount: stage === 0 ? assembledItems.length : assembledItems.length,
+      deliveredIds: [...new Set(deliveredIds)],
+      nextStage: stage < 2 ? stage + 1 : null,
+    };
+    result.stats.progressive_stage = stage;
+  }
   if (includeInstructionDelivery) {
     const sourceHashes = new Map(rules.map(node => [`${node._layer || 'project'}:${node.slug}`, conciseSourceHash(node)]));
     result.instructionDelivery = {

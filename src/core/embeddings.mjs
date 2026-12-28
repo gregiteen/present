@@ -45,6 +45,7 @@ export const EMBEDDINGS_DB_WARN_BYTES = 100 * 1024 * 1024;
 
 let dbInstance = null;
 let currentDbPath = null;
+let currentDbIno = null;
 /** @type {WeakMap<object, boolean>} */
 const dbVssEnabled = new WeakMap();
 
@@ -87,18 +88,23 @@ function tryLoadSqliteVss(db) {
  */
 function getDb(derivedDir) {
   const dbPath = path.join(derivedDir, 'embeddings.db');
-  if (dbInstance && currentDbPath === dbPath) {
+  let existingStat = null;
+  try { existingStat = fs.statSync(dbPath); } catch { existingStat = null; }
+  if (dbInstance && currentDbPath === dbPath && existingStat && existingStat.ino === currentDbIno) {
     return dbInstance;
   }
   
   if (dbInstance) {
-    dbInstance.close();
+    try { dbInstance.close(); } catch { /* ignore already-closed handle */ }
+    dbInstance = null;
+    currentDbPath = null;
+    currentDbIno = null;
   }
 
   fs.mkdirSync(derivedDir, { recursive: true });
   try {
-    if (fs.existsSync(dbPath)) {
-      const sizeBytes = fs.statSync(dbPath).size;
+    if (existingStat) {
+      const sizeBytes = existingStat.size;
       if (sizeBytes > EMBEDDINGS_DB_WARN_BYTES) {
         const sizeMb = (sizeBytes / (1024 * 1024)).toFixed(1);
         logger.warn('embeddings', `embeddings.db is ${sizeMb} MB (>100 MB threshold) at ${dbPath}; consider pruning stale session/vault vectors.`);
@@ -145,6 +151,7 @@ function getDb(derivedDir) {
 
   dbInstance = db;
   currentDbPath = dbPath;
+  try { currentDbIno = fs.statSync(dbPath).ino; } catch { currentDbIno = null; }
   return db;
 }
 
@@ -175,11 +182,161 @@ function vssDeleteSession(db, rowId) {
 }
 
 function vssClearAll(db) {
+  memoryVectorCache.clear();
   if (!hasVss(db)) {
     db.exec('DELETE FROM vault_embeddings; DELETE FROM session_embeddings;');
     return;
   }
   db.exec('DELETE FROM vss_vault_embeddings; DELETE FROM vault_embeddings; DELETE FROM vss_session_embeddings; DELETE FROM session_embeddings;');
+}
+
+const VECTOR_CACHE_BIN = 'embeddings-f64-v1.bin';
+const VECTOR_CACHE_META = 'embeddings-f64-v1.meta.json';
+const VECTOR_CACHE_SCHEMA = 1;
+/** @type {Map<string, { signature: string, index: Record<string, any> }>} */
+const memoryVectorCache = new Map();
+
+function dbSignature(derivedDir) {
+  try {
+    const dbPath = path.join(derivedDir, 'embeddings.db');
+    const st = fs.statSync(dbPath);
+    let walSize = 0;
+    let walMtimeMs = 0;
+    try {
+      const walSt = fs.statSync(`${dbPath}-wal`);
+      walSize = Math.trunc(walSt.size);
+      walMtimeMs = Math.trunc(walSt.mtimeMs);
+    } catch { /* no active WAL file */ }
+    return `${Math.trunc(st.size)}:${Math.trunc(st.mtimeMs)}:${walSize}:${walMtimeMs}`;
+  } catch {
+    return null;
+  }
+}
+
+export function invalidateEmbeddingsVectorCache(derivedDir) {
+  if (!derivedDir) return;
+  const resolved = path.resolve(derivedDir);
+  memoryVectorCache.delete(resolved);
+  try { fs.rmSync(path.join(resolved, VECTOR_CACHE_BIN), { force: true }); } catch { /* best-effort */ }
+  try { fs.rmSync(path.join(resolved, VECTOR_CACHE_META), { force: true }); } catch { /* best-effort */ }
+}
+
+function makeVectorEntry(view, meta) {
+  let cachedArray = null;
+  const entry = {
+    model: meta.model,
+    generated_at: meta.generated_at,
+    content_sha256: meta.content_sha256,
+  };
+  Object.defineProperty(entry, 'embeddingView', {
+    value: view,
+    enumerable: false,
+    writable: false,
+  });
+  Object.defineProperty(entry, 'embedding', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      if (!cachedArray) cachedArray = Array.from(view);
+      return cachedArray;
+    },
+    set(next) {
+      cachedArray = next;
+    },
+  });
+  return entry;
+}
+
+function tryReadBinaryVectorSidecar(derivedDir, sigKey) {
+  try {
+    const metaPath = path.join(derivedDir, VECTOR_CACHE_META);
+    const binPath = path.join(derivedDir, VECTOR_CACHE_BIN);
+    const metaSt = fs.lstatSync(metaPath);
+    const binSt = fs.lstatSync(binPath);
+    if (!metaSt.isFile() || !binSt.isFile()) return null;
+    if (typeof process.getuid === 'function' && (metaSt.uid !== process.getuid() || binSt.uid !== process.getuid())) return null;
+    if ((metaSt.mode & 0o077) !== 0 || (binSt.mode & 0o077) !== 0) return null;
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+    if (meta?.schema !== VECTOR_CACHE_SCHEMA || meta.signature !== sigKey || !Array.isArray(meta.rows) || !Number.isInteger(meta.totalFloats) || meta.totalFloats < 0) {
+      return null;
+    }
+    const expectedBytes = meta.totalFloats * Float64Array.BYTES_PER_ELEMENT;
+    if (binSt.size !== expectedBytes) return null;
+    const rawBuf = fs.readFileSync(binPath);
+    if (rawBuf.byteLength !== expectedBytes) return null;
+    let allFloats;
+    if (rawBuf.byteOffset % Float64Array.BYTES_PER_ELEMENT === 0) {
+      allFloats = new Float64Array(rawBuf.buffer, rawBuf.byteOffset, meta.totalFloats);
+    } else {
+      const aligned = new ArrayBuffer(expectedBytes);
+      new Uint8Array(aligned).set(rawBuf);
+      allFloats = new Float64Array(aligned);
+    }
+    const index = {};
+    for (const tuple of meta.rows) {
+      if (!Array.isArray(tuple) || tuple.length < 6) return null;
+      const [slug, offset, dims, model, generated_at, content_sha256] = tuple;
+      if (typeof slug !== 'string' || !Number.isInteger(offset) || !Number.isInteger(dims) || offset < 0 || dims < 0 || offset + dims > meta.totalFloats) {
+        return null;
+      }
+      index[slug] = makeVectorEntry(allFloats.subarray(offset, offset + dims), {
+        model,
+        generated_at,
+        content_sha256,
+      });
+    }
+    return index;
+  } catch {
+    return null;
+  }
+}
+
+function buildAndPersistVectorSidecar(derivedDir, parsedRows) {
+  let totalFloats = 0;
+  for (const row of parsedRows) totalFloats += row.vec.length;
+  const allFloats = new Float64Array(totalFloats);
+  const metaRows = new Array(parsedRows.length);
+  const index = {};
+  let offset = 0;
+  for (let i = 0; i < parsedRows.length; i++) {
+    const row = parsedRows[i];
+    const dims = row.vec.length;
+    allFloats.set(row.vec, offset);
+    const view = allFloats.subarray(offset, offset + dims);
+    metaRows[i] = [row.slug, offset, dims, row.model ?? null, row.generated_at ?? null, row.content_sha256 ?? null];
+    index[row.slug] = makeVectorEntry(view, row);
+    offset += dims;
+  }
+  const sigKey = dbSignature(derivedDir);
+  if (sigKey) {
+    const binPath = path.join(derivedDir, VECTOR_CACHE_BIN);
+    const metaPath = path.join(derivedDir, VECTOR_CACHE_META);
+    const binTmp = `${binPath}.tmp.${process.pid}`;
+    const metaTmp = `${metaPath}.tmp.${process.pid}`;
+    try {
+      fs.mkdirSync(derivedDir, { recursive: true });
+      const rawBytes = Buffer.from(allFloats.buffer, allFloats.byteOffset, allFloats.byteLength);
+      fs.writeFileSync(binTmp, rawBytes, { mode: 0o600 });
+      fs.chmodSync(binTmp, 0o600);
+      fs.renameSync(binTmp, binPath);
+      const metaJson = JSON.stringify({
+        schema: VECTOR_CACHE_SCHEMA,
+        signature: sigKey,
+        totalFloats,
+        vectorCount: parsedRows.length,
+        generatedAt: new Date().toISOString(),
+        rows: metaRows,
+      });
+      fs.writeFileSync(metaTmp, metaJson, { mode: 0o600 });
+      fs.chmodSync(metaTmp, 0o600);
+      fs.renameSync(metaTmp, metaPath);
+    } catch {
+      try { fs.rmSync(binTmp, { force: true }); } catch { /* ignore */ }
+      try { fs.rmSync(metaTmp, { force: true }); } catch { /* ignore */ }
+    }
+    memoryVectorCache.set(path.resolve(derivedDir), { signature: sigKey, index });
+  }
+  return index;
 }
 
 function sha256(text) {
@@ -398,18 +555,49 @@ export function cosineSimilarity(a, b) {
 // ─── Index file helpers ──────────────────────────────────────────────────────
 
 export function loadEmbeddingsIndex(derivedDir) {
-  const db = getDb(derivedDir);
+  const resolvedDir = path.resolve(derivedDir);
+  const sigKey = dbSignature(resolvedDir);
+  if (sigKey) {
+    const mem = memoryVectorCache.get(resolvedDir);
+    if (mem && mem.signature === sigKey) return mem.index;
+    const sidecar = tryReadBinaryVectorSidecar(resolvedDir, sigKey);
+    if (sidecar) {
+      memoryVectorCache.set(resolvedDir, { signature: sigKey, index: sidecar });
+      return sidecar;
+    }
+  }
+  const db = getDb(resolvedDir);
   const rows = db.prepare('SELECT slug, embedding_json, model, generated_at, content_sha256 FROM vault_embeddings').all();
-  const index = {};
+  const parsedRows = [];
   for (const row of rows) {
-    index[row.slug] = {
-      embedding: JSON.parse(row.embedding_json),
+    const arr = JSON.parse(row.embedding_json);
+    parsedRows.push({
+      slug: row.slug,
+      vec: Array.isArray(arr) ? arr : [],
       model: row.model,
       generated_at: row.generated_at,
-      content_sha256: row.content_sha256
-    };
+      content_sha256: row.content_sha256,
+    });
   }
-  return index;
+  return buildAndPersistVectorSidecar(resolvedDir, parsedRows);
+}
+
+export function warmEmbeddingsVectorCache(derivedDir) {
+  const started = Date.now();
+  const resolvedDir = path.resolve(derivedDir);
+  const dbPath = path.join(resolvedDir, 'embeddings.db');
+  if (!fs.existsSync(dbPath)) {
+    return { derivedDir: resolvedDir, exists: false, vectors: 0, sidecarPath: null, elapsedMs: 0 };
+  }
+  const index = loadEmbeddingsIndex(resolvedDir);
+  const binPath = path.join(resolvedDir, VECTOR_CACHE_BIN);
+  return {
+    derivedDir: resolvedDir,
+    exists: true,
+    vectors: Object.keys(index).length,
+    sidecarPath: fs.existsSync(binPath) ? binPath : null,
+    elapsedMs: Date.now() - started,
+  };
 }
 
 export function saveEmbeddingToIndex(derivedDir, slug, embedding, model = DEFAULT_EMBED_MODEL) {
@@ -430,6 +618,7 @@ export function saveEmbeddingToIndex(derivedDir, slug, embedding, model = DEFAUL
     const rowId = db.prepare('SELECT rowid FROM vault_embeddings WHERE slug = ?').get(slug).rowid;
     vssReplaceVault(db, rowId, embeddingJson);
   })();
+  invalidateEmbeddingsVectorCache(derivedDir);
 }
 
 export function removeEmbeddingFromIndex(derivedDir, slug) {
@@ -441,6 +630,7 @@ export function removeEmbeddingFromIndex(derivedDir, slug) {
       db.prepare('DELETE FROM vault_embeddings WHERE slug = ?').run(slug);
     }
   })();
+  invalidateEmbeddingsVectorCache(derivedDir);
 }
 
 export function nodeToEmbedText(node) {
@@ -534,6 +724,10 @@ export async function buildEmbeddingsIndex(nodes, derivedDir, opts = {}) {
       failed++;
       onProgress?.({ slug: node.slug, error: err.message, built, skipped, failed });
     }
+  }
+
+  if (built > 0 || toDelete.length > 0) {
+    invalidateEmbeddingsVectorCache(derivedDir);
   }
 
   return { built, skipped, failed };

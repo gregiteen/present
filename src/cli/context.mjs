@@ -1,12 +1,14 @@
-import { existsSync } from 'node:fs';
+import fs, { existsSync } from 'node:fs';
+import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { getBothBrains, parseLayerFlag } from './agent-dir.mjs';
 import { getNodes } from '../core/vault-cache.mjs';
 import { mergeGlobalRuleNodes, legacyRuleContributions, ruleSourceRevision } from '../core/rule-source.mjs';
-import { compileContext, capsuleResponse, renderCapsule, CONTEXT_PROFILES } from '../core/context-compiler.mjs';
-import { isBrainEnabled, resolveRegisteredRepoRoot } from '../core/brain-registry.mjs';
+import { compileContext, capsuleResponse, renderCapsule, CONTEXT_PROFILES, PROGRESSIVE_STAGES } from '../core/context-compiler.mjs';
+import { isBrainEnabled, resolveRegisteredRepoRoot, globalBrainDirFor } from '../core/brain-registry.mjs';
+import { preloadRepositoryContext, readPreloadedProjectSummary } from '../core/context-preload.mjs';
 import { surfaceInputsHash } from '../core/command-surface.mjs';
 import { readConfigValue } from './config.mjs';
 import { recordCapsule } from '../core/context-telemetry.mjs';
@@ -14,7 +16,6 @@ import { curatedRules, estimateTokens, renderRule, routedRuleIndex, selectSkillR
 import { findRoot, lastCapsuleDelivery, recordCapsuleDelivery, recordSkillRuleDelivery, skillHashes, takeCaller, writeSkillRuleIndex } from '../core/preflight-receipt.mjs';
 import { changedTaskSkills, resolveTaskSkills, taskSkillBindings, withStartupSkill } from '../core/task-skills.mjs';
 import { isLessonsPaused, lessonsHeldUntil } from '../core/internal-sessions.mjs';
-import { globalBrainDirFor } from '../core/brain-registry.mjs';
 import { readActivationRecord, projectActivationOverride } from '../core/plugin-state.mjs';
 
 /** The merged rule nodes a capsule draws from, for the selected layer. */
@@ -67,7 +68,7 @@ function metaharnessState(projectRoot) {
   } catch { return null; }
 }
 
-function projectSummary(projectRoot) {
+function fetchProjectSummaryLive(projectRoot) {
   try {
     const bin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'total-recall.mjs');
     const out = spawnSync(process.execPath, [bin, 'project-manager', 'summary', '--checkout', projectRoot, '--json'],
@@ -76,6 +77,143 @@ function projectSummary(projectRoot) {
     const parsed = JSON.parse(String(out.stdout || '').trim().split('\n').pop());
     return parsed?.ok ? parsed : null;
   } catch { return null; }
+}
+
+function projectSummary(projectRoot, derivedDir = null) {
+  if (derivedDir && projectRoot) {
+    const preloaded = readPreloadedProjectSummary(derivedDir, projectRoot);
+    if (preloaded.hit) return preloaded.summary;
+  }
+  return fetchProjectSummaryLive(projectRoot);
+}
+
+function runRulesVerifyLive(root) {
+  try {
+    const bin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'total-recall.mjs');
+    const out = spawnSync(process.execPath, [bin, 'rules', 'verify'],
+      { encoding: 'utf8', timeout: 60000, cwd: root, env: process.env });
+    return { ok: out.status === 0, out: out.stdout || '', err: out.stderr || '', code: out.status, timedOut: out.error?.code === 'ETIMEDOUT' };
+  } catch (err) {
+    return { ok: false, out: '', err: String(err?.message || err), code: 1, timedOut: false };
+  }
+}
+
+const CURSOR_ID_RE = /^[a-zA-Z0-9_-]{6,64}$/;
+function progressiveCursorFile(derivedDir, cursorId) {
+  if (!derivedDir || !CURSOR_ID_RE.test(String(cursorId || ''))) return null;
+  return path.join(derivedDir, 'progressive-capsules', `${cursorId}.json`);
+}
+
+function readProgressiveCursor(derivedDir, cursorId) {
+  const file = progressiveCursorFile(derivedDir, cursorId);
+  if (!file || !existsSync(file)) return null;
+  try {
+    const st = fs.lstatSync(file);
+    if (!st.isFile() || (typeof process.getuid === 'function' && st.uid !== process.getuid()) || (st.mode & 0o077) !== 0) return null;
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function writeProgressiveCursor(derivedDir, cursorId, data) {
+  const file = progressiveCursorFile(derivedDir, cursorId);
+  if (!file) return null;
+  try {
+    const dir = path.dirname(file);
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const tmp = `${file}.tmp.${process.pid}`;
+    fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
+    fs.chmodSync(tmp, 0o600);
+    fs.renameSync(tmp, file);
+    return file;
+  } catch {
+    return null;
+  }
+}
+
+async function runContextPreloadCli(args = []) {
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(`Usage: total-recall context preload [--repo <name>|--all-active] [--action read,edit,test] [--json]
+Pre-warms binary Float64Array vector sidecars (embeddings-f64-v1.bin), 5-doc Project Manager brief signatures, sourceRevision-bound rules verify receipts, and action rule sets for fast Time-to-Present capsules.`);
+    return;
+  }
+  const { repo, rest } = takeRepoFlag(args);
+  let allActive = false;
+  let actionsList = [['read'], ['read', 'edit', 'test']];
+  let asJson = false;
+  for (let i = 0; i < rest.length; i++) {
+    const flag = rest[i];
+    if (flag === '--all-active') { allActive = true; continue; }
+    if (flag === '--json') { asJson = true; continue; }
+    if (flag === '--format') {
+      const val = rest[++i];
+      if (val === 'json') asJson = true;
+      else if (val !== 'text') throw new Error(`Unknown --format "${val}". Expected text or json.`);
+      continue;
+    }
+    if (flag === '--action') {
+      const val = rest[++i];
+      const parsed = String(val || '').split(',').map(s => s.trim()).filter(Boolean);
+      if (!parsed.length) throw new Error('--action requires at least one action');
+      actionsList = [parsed];
+      continue;
+    }
+    throw new Error(`Unknown context preload option: ${flag}`);
+  }
+
+  const targets = [];
+  if (allActive) {
+    const registryMod = await import('../core/brain-registry.mjs');
+    const brains = typeof registryMod.listLocalBrains === 'function' ? registryMod.listLocalBrains() : [];
+    for (const b of brains) {
+      if (!b.enabled || !b.exists) continue;
+      if (b.kind === 'project' && b.root && existsSync(b.root)) targets.push(b.root);
+    }
+    if (!targets.length) targets.push(process.cwd());
+  } else if (repo) {
+    const resolved = resolveRegisteredRepoRoot(repo);
+    if (!resolved) throw new Error(`Registered repository "${repo}" not found. Run \`total-recall brain list\` to see registered repositories.`);
+    targets.push(resolved);
+  } else {
+    targets.push(process.cwd());
+  }
+
+  const results = [];
+  for (const targetPath of targets) {
+    const root = findRoot(targetPath);
+    const scope = loadContextNodes('auto', targetPath);
+    const contributions = legacyRuleContributions(scope.legacySkillsDir);
+    const sourceRevision = ruleSourceRevision(scope, scope.nodes, contributions);
+    const skills = skillHashes(root).hashes;
+    const item = await preloadRepositoryContext({
+      root,
+      projectRoot: scope.projectRoot,
+      derivedDir: scope.derivedDirs[0],
+      indexScopes: scope.indexScopes,
+      nodes: scope.nodes,
+      globalScope: scope.globalScope,
+      sourceRevision,
+      skills,
+      actionsList,
+      computeProjectSummary: fetchProjectSummaryLive,
+      runRulesVerify: runRulesVerifyLive,
+    });
+    results.push(item);
+  }
+
+  const payload = allActive
+    ? { ok: true, count: results.length, preloaded: results }
+    : results[0];
+
+  if (asJson) {
+    console.log(JSON.stringify(payload, null, 2));
+    return;
+  }
+  for (const item of results) {
+    const vecTotal = item.vectorScopes.reduce((sum, s) => sum + (s.vectors || 0), 0);
+    console.log(`✔ context preload ${item.repo} (${item.elapsedMs}ms) — vectors:${vecTotal} projectBrief:${item.projectSummaryCached ? 'cached' : 'none'} rulesVerify:${item.rulesVerifyOk ? 'ok' : (item.rulesVerifyCached ? 'warn' : 'skipped')} rev:${String(item.sourceRevision || '').slice(0, 12)}`);
+  }
 }
 
 /**
@@ -175,10 +313,14 @@ function takeRepoFlag(args) {
 }
 
 export default async function context(args = []) {
+  if (args[0] === 'preload') {
+    return runContextPreloadCli(args.slice(1));
+  }
   if (!args.length || args.includes('--help')) {
-    console.log(`Usage: total-recall context "task" [--action edit,test,publish] [--profile full|delta|focused|mesh-worker|audit] [--harness ID] [--node ID] [--env KIND] [--budget N] [--format text|json] [--rules-only] [--debug] [--repo <name>] [--project|--global]
+    console.log(`Usage: total-recall context "task" [--action edit,test,publish] [--profile full|delta|focused|mesh-worker|audit] [--progressive [--stage 0|1|2] [--cursor <id>]] [--harness ID] [--node ID] [--env KIND] [--budget N] [--format text|json] [--rules-only] [--debug] [--repo <name>] [--project|--global]
+       total-recall context preload [--repo <name>|--all-active] [--action read,edit,test] [--json]   Pre-warm binary vector sidecars, 5-doc project briefs, and rules verify receipts.
        total-recall context --skill <id>[,<id>] [--repo <name>]   Deliver the rules held for those skills. The gate requires this before a skill's commands run.
-Delivers each applicable rule as verified concise wording or its full original, with task evidence. Repository context includes explicitly shared global rules. Use --global to inspect the global brain. Use --repo <name> to target a registered repository without changing directory. --budget and context_budget are size targets for reporting. Capsules stay ready when they grow past the target. Use compact --expand <slug> to see an original. --debug requires JSON format. Refresh on task, action, project or policy changes.`);
+Delivers each applicable rule as verified concise wording or its full original, with task evidence. Repository context includes explicitly shared global rules. Use --progressive for 3-stage capsules (Stage 0 delivers 100% of applicable required rules + salient Present state; Stage 1 delivers hybrid vault/specialist/CLI deltas; Stage 2 delivers plugin/OpenWiki deltas). Use --global to inspect the global brain. Use --repo <name> to target a registered repository without changing directory. --budget and context_budget are size targets for reporting. Capsules stay ready when they grow past the target. Use compact --expand <slug> to see an original. --debug requires JSON format. Refresh on task, action, project or policy changes.`);
     return;
   }
   const { repo, rest: argsWithoutRepo } = takeRepoFlag(args);
@@ -213,6 +355,7 @@ Delivers each applicable rule as verified concise wording or its full original, 
   })();
   let actions = [], budget = configuredBudget ?? 4000, format = 'text', includeKnowledge = true, debug = false, profile = 'full';
   let runtimeHarness = null, runtimeNode = null, runtimeEnv = null;
+  let progressive = false, progressiveStage = null, cursorId = null;
   const receiptMetadata = process.env.TR_CONTEXT_RECEIPT === '1';
   const includeInstructionDelivery = receiptMetadata && process.env.TR_CONTEXT_INSTRUCTION_DELIVERY === '1';
   for (let i = 1; i < remainingArgs.length; i++) {
@@ -220,6 +363,8 @@ Delivers each applicable rule as verified concise wording or its full original, 
     if (flag === '--rules-only') { includeKnowledge = false; continue; }
     if (flag === '--knowledge') { includeKnowledge = true; continue; }
     if (flag === '--debug') { debug = true; continue; }
+    if (flag === '--progressive') { progressive = true; continue; }
+    if (flag === '--json') { format = 'json'; continue; }
     const value = remainingArgs[++i];
     if (flag === '--action') actions = value?.split(',').filter(Boolean) || [];
     else if (flag === '--budget') budget = Number(value);
@@ -228,11 +373,22 @@ Delivers each applicable rule as verified concise wording or its full original, 
       const normalized = String(value || '').trim().toLowerCase();
       if (!CONTEXT_PROFILES.includes(normalized)) throw new Error(`Unknown --profile "${value}". Expected one of: ${CONTEXT_PROFILES.join(', ')}`);
       profile = normalized;
+    } else if (flag === '--stage') {
+      const parsedStage = Number(value);
+      if (!Number.isInteger(parsedStage) || !PROGRESSIVE_STAGES.includes(parsedStage)) {
+        throw new Error(`Unknown --stage "${value}". Expected 0, 1, or 2.`);
+      }
+      progressive = true;
+      progressiveStage = parsedStage;
+    } else if (flag === '--cursor') {
+      if (!CURSOR_ID_RE.test(String(value || ''))) throw new Error('--cursor requires 6-64 alphanumeric, dash, or underscore characters');
+      cursorId = String(value);
     } else if (flag === '--harness') runtimeHarness = value || null;
     else if (flag === '--node') runtimeNode = value || null;
     else if (flag === '--env') runtimeEnv = value || null;
     else throw new Error(`Unknown context option: ${flag}`);
   }
+  if (progressive && progressiveStage === null) progressiveStage = 0;
   const runtimeContext = (runtimeHarness || runtimeNode || runtimeEnv)
     ? { ...(runtimeHarness && { harness: runtimeHarness }), ...(runtimeNode && { node: runtimeNode }), ...(runtimeEnv && { environment: runtimeEnv }) }
     : null;
@@ -257,21 +413,71 @@ Delivers each applicable rule as verified concise wording or its full original, 
       lessonReview = { state: isLessonsPaused(lessonBrain) ? 'paused' : heldUntil ? 'held' : 'running', ...(heldUntil ? { heldUntil: new Date(heldUntil).toISOString() } : {}) };
     }
   } catch { /* unknown state is not a reason to fail the capsule */ }
-  const project = projectRoot && layer !== 'global' ? projectSummary(projectRoot) : null;
+  const project = projectRoot && layer !== 'global' ? projectSummary(projectRoot, derivedDir) : null;
   const metaharness = metaharnessState(projectRoot);
   const retainedDelivery = profile === 'delta' && caller
     ? lastCapsuleDelivery(targetRoot, caller)?.instruction_delivery || null
     : null;
-  const result = await compileContext({ query, actions, nodes, includeKnowledge, budget: { total: budget }, projectRoot, globalScope, consumer: 'cli',
+  let effectiveQuery = query;
+  let effectiveActions = actions;
+  let progressivePriorIds = null;
+  if (progressive) {
+    if (progressiveStage > 0) {
+      if (!cursorId) throw new Error(`context --progressive --stage ${progressiveStage} requires --cursor <id> from Stage 0`);
+      const cursorState = readProgressiveCursor(derivedDir, cursorId);
+      if (!cursorState) throw new Error(`Progressive capsule cursor "${cursorId}" not found or expired; run Stage 0 first`);
+      progressivePriorIds = cursorState.deliveredIds || [];
+      if (!effectiveQuery) effectiveQuery = cursorState.query || '';
+      if (!effectiveActions.length && Array.isArray(cursorState.actions)) effectiveActions = cursorState.actions;
+    } else if (!cursorId) {
+      cursorId = `prog_${crypto.randomBytes(6).toString('hex')}`;
+    }
+  }
+  const result = await compileContext({ query: effectiveQuery, actions: effectiveActions, nodes, includeKnowledge, budget: { total: budget }, projectRoot, globalScope, consumer: 'cli',
     derivedDir, indexScopes, contributions, versionInputs: surfaceInputsHash({ skillsDir }), skillSelection, routedSkills,
     includeInstructionDelivery, includeLocalAttention: true, lessonReview, project, metaharness,
-    profile, runtimeContext, retainedDelivery, deliverySession: caller || 'cli', deliveryGeneration: '1' });
+    profile, runtimeContext, retainedDelivery, deliverySession: caller || 'cli', deliveryGeneration: '1',
+    progressiveStage: progressive ? progressiveStage : null,
+    progressivePriorIds });
   const taskSkills = taskSkillBindings(skillSelection.skills);
   if (changedTaskSkills(taskSkills).length) throw new Error('A selected skill changed while building this capsule. Run context again.');
   if (debug && format === 'text') throw new Error('--debug requires --format json');
+  if (progressive && result.progressive) {
+    writeProgressiveCursor(derivedDir, cursorId, {
+      schema: 1,
+      cursor: cursorId,
+      stage: progressiveStage,
+      query: effectiveQuery,
+      actions: effectiveActions,
+      rulesHash: result.stats.rules_hash,
+      deliveredIds: result.progressive.deliveredIds,
+      updatedAt: new Date().toISOString(),
+    });
+  }
   const response = capsuleResponse(result, { total: budget, debug, format, profile });
+  if (progressive && result.progressive) {
+    response.progressive = {
+      stage: result.progressive.stage,
+      stagesTotal: result.progressive.stagesTotal,
+      cursor: cursorId,
+      completeRulesDelivered: result.progressive.completeRulesDelivered,
+      deltaCount: result.progressive.deltaCount,
+      nextStage: result.progressive.nextStage,
+    };
+  }
   let output;
-  if (result.deltaDelivery && (result.deltaDelivery.mode === 'reuse' || result.deltaDelivery.mode === 'append')) {
+  if (progressive && progressiveStage > 0) {
+    const deltaBody = result.context || '';
+    const deltaTokens = estimateTokens(deltaBody);
+    if (format === 'text') {
+      const nextHint = result.progressive?.nextStage !== null
+        ? `\n\n---\n\nProgressive capsule: stage ${progressiveStage}/2 delta · cursor:${cursorId} · next: total-recall context ${JSON.stringify(effectiveQuery)} --progressive --stage ${result.progressive.nextStage} --cursor ${cursorId}`
+        : `\n\n---\n\nProgressive capsule: stage 2/2 complete · cursor:${cursorId}`;
+      output = `ready:${response.ready} progressive:stage-${progressiveStage} cursor:${cursorId} delta_items:${result.progressive?.deltaCount ?? 0} tokens:${deltaTokens} budget:${budget} rules_hash:${result.stats.rules_hash} version:${result.stats.version}\n${deltaBody || '(no additional unseen context in this stage)'}${nextHint}`;
+    } else {
+      output = JSON.stringify({ ...response, context: deltaBody, stats: { ...response.stats, total_tokens: deltaTokens } });
+    }
+  } else if (result.deltaDelivery && (result.deltaDelivery.mode === 'reuse' || result.deltaDelivery.mode === 'append')) {
     const compactBody = [result.deltaDelivery.text, result.deltaDelivery.supporting].filter(Boolean).join('\n\n---\n\n');
     const compactTokens = estimateTokens(compactBody);
     if (format === 'text') {
@@ -280,7 +486,10 @@ Delivers each applicable rule as verified concise wording or its full original, 
       output = JSON.stringify({ ...response, context: compactBody, stats: { ...response.stats, total_tokens: compactTokens } });
     }
   } else {
-    output = renderCapsule(response, format);
+    output = format === 'json' && progressive ? JSON.stringify(response) : renderCapsule(response, format);
+    if (progressive && progressiveStage === 0 && format === 'text') {
+      output = `${output}\n\n---\n\nProgressive capsule: stage 0/2 complete (100% required rules delivered) · cursor:${cursorId} · next: total-recall context ${JSON.stringify(effectiveQuery)} --progressive --stage 1 --cursor ${cursorId}`;
+    }
   }
   try {
     writeSkillRuleIndex(targetRoot, Object.fromEntries(Object.entries(skillIndex).map(([id, entry]) => [id, { hash: entry.hash, count: entry.count }])));

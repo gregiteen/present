@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { detectProjectBrain } from './brain-locate.mjs';
 import { changedTaskSkills } from './task-skills.mjs';
 import { currentRuleRevision, currentRuleSet } from './rule-source.mjs';
+import { readPreloadedRulesVerify } from './context-preload.mjs';
 import { withCallerStore, readCaller, writeCaller, pruneCallers } from './preflight-caller-store.mjs';
 import { fallbackFile, readStamp, rootKey, stateDir, writeBookkeeping, writeStamp } from './preflight-stamps.mjs';
 
@@ -61,6 +62,12 @@ const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file
 
 /** A capsule belongs to a brain, so a subfolder or nested checkout shares its parent's. */
 const brainRootOf = (root) => detectProjectBrain(root)?.projectRoot || root;
+function derivedDirOf(root) {
+  const project = detectProjectBrain(root);
+  if (project?.brainDir) return path.join(project.brainDir, 'memory-derived');
+  const candidate = path.join(root, '.agent', 'skills', 'total-recall', 'memory-derived');
+  return fs.existsSync(candidate) ? candidate : null;
+}
 
 function isFile(file) {
   try { return fs.statSync(file).isFile(); } catch { return false; }
@@ -298,12 +305,12 @@ const timedOutProblem = (command) => `total-recall ${command} timed out after ${
  * differ from the ones the last note was about.
  * `run` is injectable so the specs need no child process.
  */
-export function acknowledge({ root, task = '', actions = 'read,edit,test', rulesOnly = false, profile = null, maxAgeMs, run = runSelf,
+export function acknowledge({ root, task = '', actions = 'read,edit,test', rulesOnly = false, profile = null, progressive = false, maxAgeMs, run = runSelf,
   now = Date.now(), home = os.homedir(), session = null, prepareDelivery = false, planDelivery, deferSessionDelivery = false, deferReceipt = false,
   cwd, projectRoot, brainDir }) {
   const { hashes, missing, files } = skillHashes(root, home);
   if (missing.length) return { ok: false, problems: missing.map((rel) => `missing mandatory skill: ${rel}`) };
-  const context = run(['context', task || '(no task given)', '--action', actions, ...(rulesOnly ? ['--rules-only'] : []), ...(profile ? ['--profile', profile] : [])], root,
+  const context = run(['context', task || '(no task given)', '--action', actions, ...(rulesOnly ? ['--rules-only'] : []), ...(profile ? ['--profile', profile] : []), ...(progressive ? ['--progressive'] : [])], root,
     ...(prepareDelivery ? [{ includeInstructionDelivery: true }] : []));
   if (context.timedOut) return { ok: false, problems: [timedOutProblem('context')] };
   if (!context.ok || !/^ready:true(?:\s|$)/.test(context.out)) {
@@ -322,7 +329,10 @@ export function acknowledge({ root, task = '', actions = 'read,edit,test', rules
     }
   }
   const version = (context.out.match(/version:([0-9a-f]+)/) || [])[1] || null;
-  const rules = run(['rules', 'verify'], root);
+  const preloadedRules = run === runSelf && sourceRevision
+    ? readPreloadedRulesVerify(derivedDirOf(root), root, { expectedSourceRevision: sourceRevision, skills: hashes, now })
+    : null;
+  const rules = preloadedRules || run(['rules', 'verify'], root);
   if (rules.timedOut) return { ok: false, problems: [timedOutProblem('rules verify')] };
   const ruleProblems = String(rules.out || '').split('\n').filter((line) => line.startsWith('✖ '));
   // A CLI before 3.52.14 reports an out-of-date short version as a problem. The rule already
@@ -410,7 +420,7 @@ const sizeNotePath = (root, home) => path.join(stateDir(home), scoped('sizenote'
  * `--continue`). Key on the acknowledgment's meaning — verb, root, and the task/action words —
  * so adding `--json` or reading a page never breaks the session binding.
  */
-const CALLER_IGNORED = new Set(['--json', '--continue', '--part', '--quiet']);
+const CALLER_IGNORED = new Set(['--json', '--continue', '--part', '--quiet', '--progressive']);
 const CALLER_VALUE_FLAGS = new Set(['--task', '--action', '--repo', '--rules-only', '--skill', '--part', '--dependency-idle-timeout-ms']);
 function callerKeyWords(args) {
   const words = [];

@@ -59,11 +59,11 @@ export function renderTaskEvidence(item) {
 export async function retrieveTaskKnowledge({ query, nodes = [], derivedDir, indexScopes,
   projectRoot = process.cwd(), actions = [], semantic = true, budget = 1200, limit = 6,
   minLexicalOverlap = 0, excludeGlobalRepoSync = false, embedding = getEmbedding, loadIndex = loadEmbeddingsIndex,
-  providers = retrievePluginContext } = {}) {
+  providers = retrievePluginContext, includeVault = true, includeProviders = true } = {}) {
   const matchers = taskMatchers(query);
   if (!matchers.length) return { contributions: [], summary: { mode: 'none', selected: 0, diagnostics: [], coverage: [] }, queryVector: null };
   const diagnostics = [], indexes = new Map();
-  const scopes = indexScopes || (derivedDir ? [{ layer: '*', derivedDir }] : []);
+  const scopes = includeVault ? (indexScopes || (derivedDir ? [{ layer: '*', derivedDir }] : [])) : [];
   for (const scope of scopes) {
     if (loadIndex === loadEmbeddingsIndex && !fs.existsSync(path.join(scope.derivedDir, 'embeddings.db'))) {
       diagnostics.push(`vault index ${scope.layer}: not built`); continue;
@@ -79,21 +79,23 @@ export async function retrieveTaskKnowledge({ query, nodes = [], derivedDir, ind
   const wantsArchived = /\b(?:archiv(?:ed|e)|historical|superseded|before-\d{8})\b/i.test(String(query || ''));
   const isArchivedProjectNode = slug => /(?:^|-)docs-projects-archived-|(?:^|-)before-\d{8}-/i.test(String(slug || ''));
   const isActiveProjectNode = slug => /(?:^|-)docs-projects-in-progress-/i.test(String(slug || ''));
-  const eligible = nodes.filter(node => node.status === 'active' && !node.superseded_by &&
+  const eligible = includeVault ? nodes.filter(node => node.status === 'active' && !node.superseded_by &&
     !RULE_CATEGORIES.has(node.category) && !node.tags?.includes('context:policy') &&
     (wantsArchived || !isArchivedProjectNode(node.slug)) &&
     !(excludeGlobalRepoSync && (node._layer || 'project') === 'global' && node.tags?.includes('repo-sync')) &&
-    !(node.expires_at && Date.parse(node.expires_at) <= Date.now()) && ruleAppliesToRepo(node, path.basename(projectRoot)));
+    !(node.expires_at && Date.parse(node.expires_at) <= Date.now()) && ruleAppliesToRepo(node, path.basename(projectRoot))) : [];
   let vectors = 0, staleVectors = 0;
+  const queryVec = (Array.isArray(queryVector) || ArrayBuffer.isView(queryVector)) ? queryVector : null;
   const candidates = eligible.map(node => {
     const body = String(node.body || node.content || ''), layer = node._layer || 'project';
     const entry = (indexes.get(layer) || indexes.get('*') || {})[node.slug];
     const stale = Boolean(entry && entry.content_sha256 !== hash(nodeToEmbedText(node)));
     if (stale) staleVectors++;
-    const valid = !stale && Array.isArray(entry?.embedding) && Array.isArray(queryVector) && entry.embedding.length === queryVector.length;
+    const vec = entry?.embeddingView || entry?.embedding;
+    const valid = !stale && (Array.isArray(vec) || ArrayBuffer.isView(vec)) && Boolean(queryVec) && vec.length === queryVec.length;
     if (valid) vectors++;
     const lexical = overlap(matchers, `${node.title || ''}\n${body}`);
-    const similarity = valid ? cosineSimilarity(queryVector, entry.embedding) : 0;
+    const similarity = valid ? cosineSimilarity(queryVec, vec) : 0;
     const baseScore = valid ? Math.max(0, similarity) * .75 + lexical * .25 : lexical * .7;
     const score = isActiveProjectNode(node.slug) ? baseScore + 0.15 : baseScore;
     return { node, layer, body, score, relevant: lexical >= minLexicalOverlap && lexical > 0 || similarity >= .35 };
@@ -114,8 +116,10 @@ export async function retrieveTaskKnowledge({ query, nodes = [], derivedDir, ind
     }
   }
   let plugin = { candidates: [], diagnostics: [], coverage: [] };
-  try { plugin = await providers({ task: query, projectRoot, actions, limit: 4, maxChars: 1000, queryVector }); }
-  catch (error) { diagnostics.push(`plugin evidence unavailable: ${String(error.message).slice(0, 120)}`); }
+  if (includeProviders) {
+    try { plugin = await providers({ task: query, projectRoot, actions, limit: 4, maxChars: 1000, queryVector }); }
+    catch (error) { diagnostics.push(`plugin evidence unavailable: ${String(error.message).slice(0, 120)}`); }
+  }
   diagnostics.push(...(plugin.diagnostics || []));
   const memoryMode = queryVector && vectors ? 'hybrid' : 'lexical';
   if (queryVector && !vectors) diagnostics.push('no current compatible vault vectors; lexical ranking');

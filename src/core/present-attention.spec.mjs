@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { presentAttention, readPresentSnapshot } from './present-attention.mjs';
+import { presentAttention, readPresentSnapshot, readVerifiedFactsSnapshot } from './present-attention.mjs';
 import { compileContext } from './context-compiler.mjs';
 vi.mock('./context-providers.mjs', () => ({ retrievePluginContext: async () => ({ candidates: [], diagnostics: [], coverage: [] }) }));
 vi.mock('./cli-semantic-index.mjs', () => ({ queryCliSemanticIndex: async () => [] }));
@@ -106,5 +107,97 @@ describe('Present local capsule',()=>{
     expect(snap?.channels.messages.metrics).toEqual({ unread: 7, observed: 2, accounts: 2 });
     expect(JSON.stringify(snap)).not.toContain('private');
     expect(JSON.stringify(snap)).not.toContain('secret');
+  });
+
+  it('consumes SHA-256-verified ~/.present/verified-facts.json saliently last, enforces repo scope, and fails open on tampering', ({onTestFinished})=>{
+    const {home, file} = fixture(onTestFinished);
+    const sha = (v) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
+    const makeFact = (overrides = {}) => {
+      const base = {
+        id: 'runtime.metaharness',
+        subject: 'runtime.metaharness',
+        claim: 'MetaHarness is paused, execute approved work directly with Present owning CLIs',
+        kind: 'override',
+        scope: { level: 'global' },
+        evidence: { method: 'probe', digest: `sha256:${'a'.repeat(64)}`, sourceRef: 'plugin-state:meta-harness' },
+        trustTier: 'verified',
+        verifiedBy: 'correct-my-assumptions',
+        verifiedAt: new Date(now - 50).toISOString(),
+        expiresAt: new Date(now + 60000).toISOString(),
+        supersedes: null,
+        execution_authorized: false,
+        ...overrides,
+      };
+      const revision = sha({
+        id: base.id,
+        subject: base.subject,
+        claim: base.claim,
+        kind: base.kind,
+        scope: base.scope,
+        evidence: base.evidence,
+        trustTier: base.trustTier,
+        verifiedBy: base.verifiedBy,
+        verifiedAt: base.verifiedAt,
+        expiresAt: base.expiresAt,
+        supersedes: base.supersedes ?? null,
+      });
+      return { ...base, revision };
+    };
+
+    const globalFact = makeFact();
+    const repoFact = makeFact({
+      id: 'embeddings.vector_cache.total-recall',
+      subject: 'embeddings.vector_cache',
+      claim: 'Binary Float64Array vector sidecar is active for embeddings.db',
+      kind: 'fact',
+      scope: { level: 'repo', repo: 'total-recall' },
+    });
+    const writeStore = (facts, extra = {}) => {
+      const sorted = [...facts].sort((a, b) => a.id.localeCompare(b.id));
+      const store = {
+        schema: 1,
+        publisher: 'present-vi-facts-v1',
+        generatedAt: new Date(now).toISOString(),
+        revision: sha(sorted.map(f => [f.id, f.revision])),
+        execution_authorized: false,
+        facts: sorted,
+        ...extra,
+      };
+      writeFileSync(join(home, '.present', 'verified-facts.json'), JSON.stringify(store), { mode: 0o600 });
+    };
+
+    writeStore([globalFact, repoFact]);
+
+    // Unrelated ordinary query still returns []
+    expect(presentAttention('ordinary task', { home, now, projectRoot: '/work/total-recall' })).toEqual([]);
+
+    // Start/Present query places Verified facts LAST after channel observations and respects repo scope
+    const inTr = presentAttention('Present', { home, now, projectRoot: '/work/total-recall' });
+    expect(inTr).toHaveLength(1);
+    const lines = inTr[0].text.split('\n');
+    const headerIdx = lines.findIndex(l => l.startsWith('### Verified facts (shared VI'));
+    expect(headerIdx).toBeGreaterThan(2);
+    expect(lines[headerIdx + 1]).toContain('[override] runtime.metaharness:');
+    expect(inTr[0].text).toContain('embeddings.vector_cache.total-recall');
+
+    // Another repo does not see total-recall's repo-scoped fact
+    const inOther = presentAttention('Present', { home, now, projectRoot: '/work/other-repo' });
+    expect(inOther[0].text).toContain('runtime.metaharness');
+    expect(inOther[0].text).not.toContain('embeddings.vector_cache.total-recall');
+
+    // Fact-specific query works even when context.json is absent
+    rmSync(file);
+    const withoutContext = presentAttention('check metaharness dispatch', { home, now, projectRoot: '/work/total-recall' });
+    expect(withoutContext).toHaveLength(1);
+    expect(withoutContext[0].text).toContain('MetaHarness is paused');
+
+    // Tampered claim without matching SHA-256 revision fails open to []
+    const tampered = { ...globalFact, claim: 'Tampered claim text' };
+    writeStore([tampered]);
+    expect(readVerifiedFactsSnapshot({ home, now })).toEqual([]);
+
+    // execution_authorized: true is rejected immediately
+    writeStore([globalFact], { execution_authorized: true });
+    expect(readVerifiedFactsSnapshot({ home, now })).toEqual([]);
   });
 });
