@@ -550,9 +550,7 @@ router.get("/api/plugins/:id/reviews", requireAuth, requireScope("config:read"),
       success: true,
       pluginId,
       count: reviews.length,
-      averageRating: reviews.length > 0
-        ? reviews.reduce((sum, r) => sum + (r.rating || 0), 0) / reviews.length
-        : null,
+      rating_model: "retired",
       reviews,
     });
   } catch (err) {

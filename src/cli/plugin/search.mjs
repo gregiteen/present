@@ -107,31 +107,41 @@ export async function listPeers(args = []) {
   }
 }
 
-/** `plugin search <query>` — bundled plugins plus whatever mesh peers share. */
+/** `plugin search <query>` — bundled plugins, signed official catalog, mesh peers, and optional GitHub community discovery. */
 export async function searchPlugins(args = []) {
   const { isJson, isStore, useCase, query } = parseArgs(args);
+  const { discoverModelAPlugins } = await import('../../core/official-catalog.mjs');
   if (isStore) {
-    const base = (process.env.TR_STORE_URL || 'http://127.0.0.1:3000').replace(/\/+$/, '');
-    const params = new URLSearchParams();
-    if (query) params.set('q', query);
-    if (useCase) params.set('use_case', useCase);
-    const res = await fetch(`${base}/api/store/plugins${params.toString() ? `?${params}` : ''}`);
-    if (!res.ok) throw new Error(`Store catalog unavailable (HTTP ${res.status})`);
-    const data = await res.json();
-    const storePlugins = data.plugins || [];
+    const discovery = await discoverModelAPlugins({ query, useCase, includeCommunity: true });
     if (isJson) {
-      console.log(JSON.stringify({ store: storePlugins }, null, 2));
+      console.log(JSON.stringify({
+        officialVerified: discovery.officialVerified,
+        official: discovery.official,
+        community: discovery.community,
+        communityOffline: discovery.communityOffline,
+        ...(discovery.officialError ? { officialError: discovery.officialError } : {}),
+        ...(discovery.communityError ? { communityError: discovery.communityError } : {}),
+      }, null, 2));
       return;
     }
-    console.log(`\n🛒 Store plugins matching "${query || '*'}"${useCase ? ` (use case: ${useCase})` : ''}\n`);
-    if (storePlugins.length === 0) {
-      console.log('No store plugins found.\n');
-      return;
+    console.log(`\n🔎 Model A Catalog matching "${query || '*'}"${useCase ? ` (use case: ${useCase})` : ''}\n`);
+    if (discovery.official.length) {
+      console.log('Official (signed catalog):\n');
+      for (const p of discovery.official) printPlugin(p, p.bundled ? p.id : `official:${p.id}`);
     }
-    for (const p of storePlugins) printPlugin(p, `store:${p.id}`);
+    if (discovery.community.length) {
+      console.log('Community (GitHub topic:present-plugin — verify & pin exact commit SHA before installing):\n');
+      for (const p of discovery.community) printPlugin({ ...p, version: p.defaultBranch || 'main' }, `github:${p.fullName}@<40-char-sha>`);
+    } else if (discovery.communityOffline) {
+      console.log(`Community search offline (${discovery.communityError || 'unreachable'}); local official catalog remains available.\n`);
+    }
+    if (!discovery.official.length && !discovery.community.length) {
+      console.log('No catalog plugins found.\n');
+    }
     return;
   }
   const bundled = listAvailableBundled(process.cwd()).filter((p) => matches(p, query, useCase));
+  const officialRes = await discoverModelAPlugins({ query, useCase, includeCommunity: false });
   const { listPeerPlugins } = await import('../../core/plugin-peers.mjs');
   const peers = await listPeerPlugins();
   const shared = [];
@@ -142,7 +152,12 @@ export async function searchPlugins(args = []) {
   }
 
   if (isJson) {
-    console.log(JSON.stringify({ bundled, peers: shared }, null, 2));
+    console.log(JSON.stringify({
+      bundled,
+      official: officialRes.official,
+      officialVerified: officialRes.officialVerified,
+      peers: shared,
+    }, null, 2));
     return;
   }
 

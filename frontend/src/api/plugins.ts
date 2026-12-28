@@ -259,7 +259,7 @@ export interface ReviewsResponse {
   success: boolean
   pluginId: string
   count: number
-  averageRating: number | null
+  rating_model?: 'retired'
   reviews: PluginReview[]
 }
 
@@ -270,17 +270,17 @@ export async function fetchPluginReviews(id: string, minRating?: number): Promis
       url += `?min_rating=${minRating}`
     }
     const res = await apiFetch(url)
-    if (!res.ok) return { success: false, pluginId: id, count: 0, averageRating: null, reviews: [] }
+    if (!res.ok) return { success: false, pluginId: id, count: 0, rating_model: 'retired', reviews: [] }
     const data = await readJson(res)
     return {
       success: true,
       pluginId: data.pluginId,
       count: data.count,
-      averageRating: data.averageRating,
+      rating_model: 'retired',
       reviews: Array.isArray(data.reviews) ? data.reviews : [],
     }
   } catch {
-    return { success: false, pluginId: id, count: 0, averageRating: null, reviews: [] }
+    return { success: false, pluginId: id, count: 0, rating_model: 'retired', reviews: [] }
   }
 }
 

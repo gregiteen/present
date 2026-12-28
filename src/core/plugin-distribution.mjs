@@ -2,6 +2,7 @@
 import { discoverPlugins, validatePluginManifest } from './plugin-loader.mjs';
 import { hashPluginDir, packPlugin, decodeBundle } from './plugin-bundle.mjs';
 import { parsePublicPluginSource, fetchPublicBundle, publicPluginShareUrl } from './plugin-public.mjs';
+import { loadOfficialCatalog, parsePinnedGithubSource } from './official-catalog.mjs';
 import { logger } from './logger.mjs';
 import { installPlugin as installLocal, readPluginRecord, patchPluginRecord, describePlugin as describeLocalPlugin,
   listInstalledPlugins as listLocalPlugins,
@@ -33,11 +34,8 @@ export function listInstalledPlugins(projectRoot, options) {
   return listLocalPlugins(projectRoot, options).map(withShare);
 }
 
-async function resolveStoreBundle(id, { storeUrl = process.env.TR_STORE_URL || 'http://127.0.0.1:3000', fetchImpl = fetch, licenseKey, requireFree = false } = {}) {
+async function resolveStoreBundle(id, { storeUrl = process.env.TR_STORE_URL || 'http://127.0.0.1:3000', fetchImpl = fetch, requireFree = false } = {}) {
   const base = storeUrl.replace(/\/+$/, '');
-  const headers = {};
-  const resolvedKey = requireFree ? null : licenseKey || process.env[`${id.toUpperCase().replace(/-/g, '_')}_LICENSE_KEY`] || process.env.TR_LICENSE_KEY;
-  if (resolvedKey) headers['x-license-key'] = resolvedKey;
   const listRes = await fetchImpl(`${base}/api/store/plugins?q=${encodeURIComponent(id)}`);
   if (!listRes.ok) throw new Error(`Store catalog unavailable (HTTP ${listRes.status})`);
   const listData = await listRes.json();
@@ -46,7 +44,7 @@ async function resolveStoreBundle(id, { storeUrl = process.env.TR_STORE_URL || '
   if (requireFree && entry.monetization?.model && entry.monetization.model !== 'free') {
     throw Object.assign(new Error('This listing needs a separate Store license.'), { code: 'store-license-required' });
   }
-  const bundleRes = await fetchImpl(`${base}/api/store/plugins/${encodeURIComponent(id)}/bundle`, { headers });
+  const bundleRes = await fetchImpl(`${base}/api/store/plugins/${encodeURIComponent(id)}/bundle`);
   if (!bundleRes.ok) {
     let reason = `HTTP ${bundleRes.status}`;
     try { const err = await bundleRes.json(); if (err?.error) reason = err.error; } catch {}
@@ -99,6 +97,28 @@ async function resolveBundle(source, { peerDeps, publicDeps, storeDeps } = {}) {
 }
 
 export function installPlugin(source, options = {}) {
+  if (typeof source === 'string' && source.startsWith('official:')) {
+    const id = source.slice('official:'.length).trim();
+    if (!id) return Promise.reject(new Error('Missing plugin id in official:<id>'));
+    const catalog = loadOfficialCatalog(options.catalogDeps);
+    if (!catalog.ok || !catalog.verified) {
+      return Promise.reject(new Error(`Official catalog verification failed: ${catalog.error || 'unverified'}`));
+    }
+    const entry = catalog.plugins.find((p) => p.id === id);
+    if (!entry) return Promise.reject(new Error(`Plugin '${id}' is not listed in the verified official catalog`));
+    if (entry.bundled) {
+      return installLocal(entry.id, { ...options, resolveBundle });
+    }
+    if (!entry.repo || !entry.commit) {
+      return Promise.reject(new Error(`Official plugin '${id}' is missing a pinned repository commit`));
+    }
+    return installLocal(entry.repo, { ...options, commit: entry.commit, allowScripts: options.allowScripts === true, resolveBundle });
+  }
+  if (typeof source === 'string' && source.startsWith('github:')) {
+    const parsed = parsePinnedGithubSource(source);
+    if (!parsed?.ok) return Promise.reject(new Error(parsed?.error || 'Invalid github: plugin source'));
+    return installLocal(parsed.url, { ...options, commit: parsed.commit, allowScripts: options.allowScripts === true, resolveBundle });
+  }
   return installLocal(source, { ...options, resolveBundle });
 }
 

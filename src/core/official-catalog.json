@@ -1,0 +1,255 @@
+{
+  "schema": 1,
+  "publisher": "iiiii",
+  "updatedAt": "2026-12-28T01:26:20.651Z",
+  "plugins": [
+    {
+      "id": "auth",
+      "name": "Auth & Secrets",
+      "version": "1.3.22",
+      "description": "Encrypted credentials, repository bindings, dashboard sign-in and access across brains and machines.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-auth",
+      "commit": null,
+      "use_cases": [
+        "security",
+        "developer-tools"
+      ]
+    },
+    {
+      "id": "ssss",
+      "name": "SSSS",
+      "version": "0.2.11",
+      "description": "Canonical SSSS distribution, scaffolding and validation for Total Recall installations.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-ssss",
+      "commit": null,
+      "use_cases": [
+        "software-development",
+        "state-conformance"
+      ]
+    },
+    {
+      "id": "mesh",
+      "name": "Headscale",
+      "version": "0.3.13",
+      "description": "Control-server mesh administration, Tailscale SSH, and peer node discovery.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-mesh",
+      "commit": null,
+      "use_cases": []
+    },
+    {
+      "id": "openwiki",
+      "name": "OpenWiki",
+      "version": "0.5.10",
+      "description": "Multi-repo knowledge graph and documentation wiki engine for Total Recall.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-openwiki",
+      "commit": null,
+      "use_cases": []
+    },
+    {
+      "id": "composable-cli",
+      "name": "Composable CLI",
+      "version": "0.4.9",
+      "description": "Dynamic agent command composition engine with pipeline registration, versioning, and execution.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-composable-cli",
+      "commit": null,
+      "use_cases": []
+    },
+    {
+      "id": "meta-harness",
+      "name": "Metaharness",
+      "version": "0.5.84",
+      "description": "Discover, configure, document, track, and run coding agent harnesses through Total Recall across mesh nodes.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-meta-harness",
+      "commit": null,
+      "use_cases": []
+    },
+    {
+      "id": "code-quality",
+      "name": "Code Quality",
+      "version": "0.4.15",
+      "description": "Repository quality status, gate coverage, lint rules, and test compliance reporting.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-code-quality",
+      "commit": null,
+      "use_cases": [
+        "software-development"
+      ]
+    },
+    {
+      "id": "security",
+      "name": "Security Assessments",
+      "version": "0.4.9",
+      "description": "Machine and device security assessments for macOS, Linux, Windows, Android, Chromebook, iPhone and iPad, with explicit measured and manual coverage.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-security",
+      "commit": null,
+      "use_cases": []
+    },
+    {
+      "id": "embeddings",
+      "name": "Embeddings",
+      "version": "0.2.10",
+      "description": "Local embedding model management: provider/model status, benchmark, index build and coverage",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-embeddings",
+      "commit": null,
+      "use_cases": [
+        "operations",
+        "ai"
+      ]
+    },
+    {
+      "id": "git",
+      "name": "Git",
+      "version": "2.5.6",
+      "description": "The whole git CLI through Total Recall: sign-in from the auth store, guarded commits and pushes, undo, fleet state, and the intent behind every change.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-git",
+      "commit": null,
+      "use_cases": [
+        "software-development"
+      ]
+    },
+    {
+      "id": "automations",
+      "name": "Automations",
+      "version": "1.4.20",
+      "description": "Run scheduled plugin tasks and inspect automation sources, triggers, observed outcomes and coverage across the mesh.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-automations",
+      "commit": null,
+      "use_cases": [
+        "automation",
+        "monitoring"
+      ]
+    },
+    {
+      "id": "operator-alerts",
+      "name": "Operator Alerts",
+      "version": "1.1.21",
+      "description": "Operator alert dispatcher across desktop notifications, SMS, and webhook endpoints with quiet hours.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-operator-alerts",
+      "commit": null,
+      "use_cases": [
+        "alerting"
+      ]
+    },
+    {
+      "id": "skill-manager",
+      "name": "Skill Manager",
+      "version": "1.2.16",
+      "description": "Conservative skill optimization on an explicitly selected daemon node and authorized roots.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-skill-manager",
+      "commit": null,
+      "use_cases": [
+        "skills",
+        "automation"
+      ]
+    },
+    {
+      "id": "storage",
+      "name": "Storage",
+      "version": "0.1.1",
+      "description": "Unified mesh and cloud filestore inventory, capacity, backup, restore and safe storage lifecycle management",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-storage",
+      "commit": null,
+      "use_cases": [
+        "storage-management"
+      ]
+    },
+    {
+      "id": "project-manager",
+      "name": "Project Manager",
+      "version": "0.2.10",
+      "description": "The sanctioned front door for project work: resolve the owning project, track direct or orchestrated work in its five Project Manager documents and Action Log, and verify closure.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-project-manager",
+      "commit": null,
+      "use_cases": [
+        "project-management"
+      ]
+    },
+    {
+      "id": "plugin-manager",
+      "name": "Plugin Manager",
+      "version": "0.1.5",
+      "description": "Autonomous plugin lifecycle manager: create, install, update, refresh, info, library, vendor, share, and audit Total Recall plugins and their skills.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-plugin-manager",
+      "commit": null,
+      "use_cases": [
+        "software-development"
+      ]
+    },
+    {
+      "id": "wifi",
+      "name": "Wi-Fi",
+      "version": "0.1.8",
+      "description": "Inspect and manage OS-level Wi-Fi interfaces, scans, saved profiles, and connections locally and across mesh nodes.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-wifi",
+      "commit": null,
+      "use_cases": [
+        "networking",
+        "operations"
+      ]
+    },
+    {
+      "id": "creative-search",
+      "name": "Creative Search",
+      "version": "2.2.0",
+      "description": "SearXNG-powered creative metasearch with categories, deep research, and memory integration.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-creative-search",
+      "commit": null,
+      "use_cases": [
+        "research",
+        "search",
+        "self-hosting",
+        "knowledge-management"
+      ]
+    },
+    {
+      "id": "decision",
+      "name": "Decisions",
+      "version": "0.4.6",
+      "description": "Typed decisions (choice, yes/no, score) on the OpenAI Decisions API or OpenRouter, with confidence gates, fallbacks and SSSS decision records.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-decision",
+      "commit": null,
+      "use_cases": []
+    }
+  ],
+  "signature": {
+    "algorithm": "ed25519",
+    "value": "h18vodnc3X7Ti1mzuJnHlWw7syGO4q2dvovimPJbnFURV1dGVZMLBa1WV/Arqpiuz5DX7qqAui5F4ABRmptYDA=="
+  }
+}

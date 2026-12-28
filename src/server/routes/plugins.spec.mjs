@@ -406,7 +406,8 @@ describe('plugins router', () => {
     expect(res.body.success).toBe(true);
     expect(res.body.pluginId).toBe('phone');
     expect(res.body.count).toBe(2);
-    expect(res.body.averageRating).toBeCloseTo(4, 1);
+    expect(res.body).not.toHaveProperty('averageRating');
+    expect(res.body.rating_model).toBe('retired');
     expect(res.body.reviews).toHaveLength(2);
     // Verify review shape
     const review = res.body.reviews[0];
@@ -423,7 +424,7 @@ describe('plugins router', () => {
     expect(res.status).toBe(200);
     expect(res.body.count).toBe(0);
     expect(res.body.reviews).toEqual([]);
-    expect(res.body.averageRating).toBeNull();
+    expect(res.body).not.toHaveProperty('averageRating');
   });
 
   it('GET /api/plugins/:id/reviews supports min_rating filter', async () => {
