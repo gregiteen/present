@@ -91,7 +91,11 @@ export async function runQueuedRuleApplicabilityReview(task, { reason } = {}) {
     isBrainEnabled(globalDir) ? getNodes(path.join(globalDir, 'memory-vault')) : []);
   const repo = path.basename(projectRoot);
   const active = nodes.filter(node => activeConciseRule(node) && ruleAppliesToRepo(node, repo));
-  reason ||= (await import('./runtime.mjs')).callIncludedPlanRuntime;
+  if (!reason) {
+    const { callIncludedPlanRuntime } = await import('./runtime.mjs');
+    const { reviewWithFallback } = await import('./review-model.mjs');
+    reason = (prompt, system) => reviewWithFallback(prompt, system, { primary: callIncludedPlanRuntime });
+  }
   try {
     const { total, reviewed } = await reviewRuleApplicabilityBatch(brainDir, active, { reason });
     if (reviewed === total) return { success: true, output: `Reviewed applicability of ${total} rules` };

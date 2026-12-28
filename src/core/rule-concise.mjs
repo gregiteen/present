@@ -9,8 +9,8 @@ import { addTask, getTask } from './task-envelope.mjs';
 import { logger } from './logger.mjs';
 import { currentConciseReview, originalRuleText, ruleBody, conciseSourceHash, RULE_CATEGORIES } from './context-policy.mjs';
 
-const BATCH = 48;
-const INPUT_BYTES = 24_000;
+const BATCH = 10;
+const INPUT_BYTES = 10_000;
 const FAILURE_COOLDOWN_MS = 30 * 60_000;
 const WORKER = 'rule-concise';
 const REWRITE = `Rewrite each rule as the shortest complete standalone directive. Preserve every operative
@@ -115,7 +115,8 @@ async function runPendingConciseRules(brainDir, { limit = Infinity, reason, pers
   const pending = getNodes(vault).filter(node => activeConciseRule(node) && !currentConciseReview(node)).slice(0, limit);
   if (pending.length && !reason) {
     const { callIncludedPlanRuntime } = await import('./runtime.mjs');
-    reason = callIncludedPlanRuntime;
+    const { reviewWithFallback } = await import('./review-model.mjs');
+    reason = (prompt, system) => reviewWithFallback(prompt, system, { primary: callIncludedPlanRuntime });
   }
   const options = { reason, persist: persist || ((node, review) => persistReview(vault, node, review)) };
   let processed = 0;

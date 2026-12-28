@@ -115,4 +115,15 @@ describe('verified concise rules', () => {
     queueMissingConciseRules({ globalDir: brain });
     expect(listTasks(queue)).toMatchObject([{ executor: 'rule-concise', payload: { brainDir: brain } }]);
   });
+
+  it('batches larger pending rule sets into bounded JSON calls instead of one oversized call', async () => {
+    for (let i = 0; i < 12; i++) {
+      await seed({ ...source, slug: `rule-${i}`, title: `Rule ${i}`, body: `${source.body} Scope ${i}.` });
+    }
+    const reason = model({ directive: 'Operators must retain every record for 90 days before removal.' });
+    const result = await runConciseRules(brain, { reason });
+    expect(result).toMatchObject({ total: 12, verified: 12, processed: 12, pending: 0 });
+    // 12 rules split across 2 batches (10 + 2), 2 passes (rewrite + verify) per batch = 4 calls
+    expect(reason).toHaveBeenCalledTimes(4);
+  });
 });

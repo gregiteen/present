@@ -135,7 +135,7 @@ export function queueRuleMergeReview({ brainDir, globalDir = globalBrainDirFor()
   return slug;
 }
 
-export async function runQueuedRuleMergeReview(task) {
+export async function runQueuedRuleMergeReview(task, { reason } = {}) {
   const { brainDir, globalDir, projectRoot } = task.payload;
   if (!isBrainEnabled(brainDir)) return { success: true, output: 'Rule review skipped for a disabled brain' };
   const nodes = mergeGlobalRuleNodes(getNodes(path.join(brainDir, 'memory-vault')),
@@ -143,9 +143,13 @@ export async function runQueuedRuleMergeReview(task) {
   const repo = path.basename(projectRoot);
   const active = nodes.filter(node => activeConciseRule(node) && ruleAppliesToRepo(node, repo));
   const vector = ruleVectors(brainDir, globalDir);
-  const { callIncludedPlanRuntime } = await import('./runtime.mjs');
+  if (!reason) {
+    const { callIncludedPlanRuntime } = await import('./runtime.mjs');
+    const { reviewWithFallback } = await import('./review-model.mjs');
+    reason = (prompt, system) => reviewWithFallback(prompt, system, { primary: callIncludedPlanRuntime });
+  }
   try {
-    const { total, reviewed } = await reviewRuleMergeBatch(brainDir, active, { vector, reason: callIncludedPlanRuntime });
+    const { total, reviewed } = await reviewRuleMergeBatch(brainDir, active, { vector, reason });
     if (reviewed === total) return { success: true, output: `Reviewed ${total} near-duplicate candidate pairs` };
     return { success: false, retryAt: new Date(Date.now() + 30_000).toISOString() };
   } catch (error) {
