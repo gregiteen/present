@@ -1,6 +1,6 @@
 ---
 type: query
-title: "Total Recall — Daily Notes"
+title: "Present — Daily Notes"
 tags: [query, daily]
 ---
 
@@ -10,7 +10,7 @@ Dream cycle summaries — one file per day in `daily/`.
 
 ```dataview
 TABLE title, updated
-FROM "Total Recall/daily"
+FROM "Present/daily"
 WHERE type = "memory"
 SORT updated DESC
 LIMIT 30

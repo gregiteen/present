@@ -1,4 +1,4 @@
-// Total Recall — service worker
+// Present — service worker
 // Context menus, keyboard commands, omnibox search, per-tab "related memories"
 // badge, and capture. The side panel and content script talk to the brain
 // through here or through BrainClient directly.
@@ -29,7 +29,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   const menus = [
     { id: 'remember-page', title: 'Remember this page', contexts: ['page'] },
     { id: 'remember-selection', title: 'Remember selection', contexts: ['selection'] },
-    { id: 'ask-selection', title: 'Ask Total Recall about “%s”', contexts: ['selection'] },
+    { id: 'ask-selection', title: 'Ask Present about “%s”', contexts: ['selection'] },
     { id: 'remember-link', title: 'Remember link', contexts: ['link'] },
   ];
   for (const menu of menus) {
@@ -124,7 +124,7 @@ async function captureWithFeedback(tab, opts) {
       notifyTab(tab.id, 'Saved to your brain', 'success');
     }
   } catch (err) {
-    console.warn('[Total Recall] capture failed:', err);
+    console.warn('[Present] capture failed:', err);
     if (tab?.id) {
       flashBadge(tab.id, false);
       notifyTab(tab.id, err.message || 'Capture failed', 'error');
@@ -192,7 +192,7 @@ function xmlEscape(text) {
   return String(text || '').replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 }
 
-chrome.omnibox.setDefaultSuggestion({ description: 'Search your Total Recall brain for <match>%s</match>' });
+chrome.omnibox.setDefaultSuggestion({ description: 'Search your Present brain for <match>%s</match>' });
 
 let omniboxTimer = null;
 chrome.omnibox.onInputChanged.addListener((text, suggest) => {

@@ -17,9 +17,9 @@ export const DEFAULT_BRAND = Object.freeze({
   id: 'present',
   wordmark: 'present',
   displayName: 'Present',
-  domain: '',
+  domain: 'present.gregiteen.xyz',
   cliCommand: 'present',
-  tagline: 'Current awareness, portable SSSS memory, and compiled CLI actions across every device and AI tool.',
+  tagline: 'Always in the present — current project decisions, portable SSSS memory, and compiled CLI actions across every coding tool and device.',
   assets: Object.freeze({
     lockupDark: '/brand/present-lockup-dark.svg',
     lockupLight: '/brand/present-lockup-light.svg',

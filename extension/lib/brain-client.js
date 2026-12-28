@@ -1,4 +1,4 @@
-// Total Recall — Brain API client
+// Present — Brain API client
 // Shared by the service worker, side panel and options page (classic scripts,
 // no bundler), exposed as `self.BrainClient`.
 //
@@ -77,12 +77,12 @@
     if (broken) {
       chrome.action.setBadgeBackgroundColor({ color: '#f87171' });
       chrome.action.setBadgeText({ text: '!' });
-      chrome.action.setTitle({ title: 'Total Recall: sign-in needed. Check your access token in Settings.' });
+      chrome.action.setTitle({ title: 'Present: sign-in needed. Check your access token in Settings.' });
     } else {
       chrome.action.getBadgeText({}).then((text) => {
         if (text === '!') chrome.action.setBadgeText({ text: '' });
       }).catch(() => {});
-      chrome.action.setTitle({ title: 'Open Total Recall' });
+      chrome.action.setTitle({ title: 'Open Present' });
     }
   }
 

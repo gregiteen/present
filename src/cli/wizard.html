@@ -654,8 +654,8 @@
   <!-- Sidebar nav -->
   <aside class="sidebar">
     <div class="sidebar-brand">
-      <h2>⚡ Total Recall</h2>
-      <p>Total Recall Setup</p>
+      <h2>⚡ Present</h2>
+      <p>Present Setup</p>
     </div>
     <ul class="step-nav" id="step-nav">
       <li class="active" data-phase="0"><span class="step-badge">1</span>Welcome</li>
@@ -675,13 +675,13 @@
     <!-- ═══════════════════════════════ PHASE 0 — Welcome ═══════════════════════ -->
     <section class="phase active" id="phase-0">
       <div class="phase-header">
-        <h1>Welcome to Total Recall</h1>
+        <h1>Welcome to Present</h1>
         <p>Your own private AI memory that feeds your IDEs and coding agents. Takes about 5 minutes to set up.</p>
       </div>
 
       <div class="card">
         <h3>What does it do?</h3>
-        <p style="margin-bottom:14px">Total Recall gives your AI coding agents a persistent, persistent memory. Your AI always knows who you are, what you're working on, and how you like code to be written. No cloud subscriptions. 100% local ownership.</p>
+        <p style="margin-bottom:14px">Present gives your AI coding agents a persistent, persistent memory. Your AI always knows who you are, what you're working on, and how you like code to be written. No cloud subscriptions. 100% local ownership.</p>
         <ul>
           <li>🧠 <strong>Remembers across sessions</strong> <span>— your preferences, projects, and decisions survive every new chat</span></li>
           <li>🔗 <strong>Works with your AI tools</strong> <span>— Claude Code, Codex, Gemini CLI, and any OpenAI-compatible app</span></li>
@@ -752,7 +752,7 @@
             <input type="radio" name="deploy-target" value="agent-cloud">
             <div>
               <div class="ri-label">Cloud VM / VPS — Fully Automated <span class="security-badge" title="No CLI/Terminal Needed: Our built-in CLI agent automatically boots the VM on your provider, registers your SSH key, and deploys everything behind the scenes.">🔒 Zero-Terminal</span></div>
-              <div class="ri-desc">No server? No problem! Paste your cloud provider API key, and our built-in agent will automatically spin up a fresh $4–$6 VPS instance, authorize your SSH keys, and deploy Total Recall in one click.</div>
+              <div class="ri-desc">No server? No problem! Paste your cloud provider API key, and our built-in agent will automatically spin up a fresh $4–$6 VPS instance, authorize your SSH keys, and deploy Present in one click.</div>
             </div>
           </label>
         </div>
@@ -796,7 +796,7 @@
       <div class="card" id="project-brain-card">
         <h3>📂 Install Location — Select Brains to Provision</h3>
         <p style="color:var(--muted);font-size:13px;margin-bottom:16px">
-          Choose where to install Total Recall memory brains. Select <strong>Global</strong> for universal identity rules and preferences, and/or individual <strong>project folders</strong> for project-specific knowledge.
+          Choose where to install Present memory brains. Select <strong>Global</strong> for universal identity rules and preferences, and/or individual <strong>project folders</strong> for project-specific knowledge.
         </p>
 
         <!-- Global toggle -->
@@ -847,7 +847,7 @@
       <div class="card">
         <h3>🔑 Embedding API Keys (Semantic Search Only)</h3>
         <p style="color:var(--muted);font-size:13px;margin-bottom:16px">
-          Total Recall routes all semantic search indexing tasks to lightweight embedding API calls (strictly for vector generation). All reasoning, codegen, and cognitive loops run 100% locally in your developer CLI coding agents (like Claude Code, Codex, or Antigravity) without any third-party routing. At least one key is required.
+          Present routes all semantic search indexing tasks to lightweight embedding API calls (strictly for vector generation). All reasoning, codegen, and cognitive loops run 100% locally in your developer CLI coding agents (like Claude Code, Codex, or Antigravity) without any third-party routing. At least one key is required.
         </p>
         <div class="form-group" style="margin-bottom:14px">
           <label>Google API Key <span class="security-badge" title="End-to-End Encrypted: Your keys are encrypted locally using AES-256-GCM + scrypt. They never leave this machine.">🔒 Secure Local</span> <span style="font-weight:400;color:var(--muted)">(recommended — text-embedding-004)</span></label>
@@ -892,7 +892,7 @@
     <section class="phase" id="phase-2">
       <div class="phase-header">
         <h1>Installing...</h1>
-        <p>Total Recall is being provisioned on your server. This is a lightweight install and usually takes less than 60 seconds.</p>
+        <p>Present is being provisioned on your server. This is a lightweight install and usually takes less than 60 seconds.</p>
       </div>
 
       <div class="card">
@@ -1036,7 +1036,7 @@
       <div class="card">
         <h3>🔍 Web Search for Automatic Research <span style="font-weight:400;font-size:13px;color:var(--muted);margin-left:8px">optional</span></h3>
         <p style="color:var(--muted);font-size:13px;margin-bottom:8px">
-          Total Recall runs in the background and automatically looks things up on the web — finding relevant articles, documentation, and facts related to what you're working on, and saving them to your memory.
+          Present runs in the background and automatically looks things up on the web — finding relevant articles, documentation, and facts related to what you're working on, and saving them to your memory.
         </p>
         <p style="color:var(--muted);font-size:13px;margin-bottom:20px">
           <strong style="color:var(--text)">You don't need a key to get started.</strong> Without one, it uses DuckDuckGo and Wikipedia (both free, no sign-up). Adding any one of the providers below gives it full web search results. Pick whichever you prefer — they're all roughly equivalent in quality.
@@ -1109,12 +1109,12 @@
     <section class="phase" id="phase-4">
       <div class="phase-header">
         <h1>Connect Your Tools</h1>
-        <p>Select every IDE and agent you use. Total Recall will wire them up automatically — no manual config needed.</p>
+        <p>Select every IDE and agent you use. Present will wire them up automatically — no manual config needed.</p>
       </div>
 
       <div class="card">
         <h3 style="margin-bottom:14px">Which IDEs and coding agents do you use?</h3>
-        <p style="color:var(--muted);font-size:13px;margin-bottom:18px">Select all that apply. Total Recall's relay will watch their session logs and compile your memory automatically.</p>
+        <p style="color:var(--muted);font-size:13px;margin-bottom:18px">Select all that apply. Present's relay will watch their session logs and compile your memory automatically.</p>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px" id="ide-grid">
           <label class="ide-card" id="ide-claude-code">
             <input type="checkbox" value="claude-code" onchange="toggleIde(this)">
@@ -1230,7 +1230,7 @@
           <div style="display:flex;justify-content:space-between;align-items:center;padding:12px;background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:8px">
             <div>
               <strong style="color:var(--text)">Antigravity CLI</strong>
-              <div style="font-size:11px;color:var(--muted);margin-top:2px">Total Recall System agent — links local repository binary globally (<code>npm link</code>)</div>
+              <div style="font-size:11px;color:var(--muted);margin-top:2px">Present System agent — links local repository binary globally (<code>npm link</code>)</div>
             </div>
             <div style="display:flex;gap:8px;align-items:center">
               <button class="btn btn-secondary" style="font-size:12px;padding:6px 12px" onclick="installCliAgent('antigravity', this)">Link Package</button>
@@ -1278,7 +1278,7 @@
 
       <div class="card">
         <h3 style="margin-bottom:6px">📥 Import Existing Rules &amp; Skills</h3>
-        <p style="color:var(--muted);font-size:13px;margin-bottom:14px">Already have <code>AGENTS.md</code>, <code>.cursorrules</code>, <code>CLAUDE.md</code>, or modular <strong>Skills</strong> (under <code>.agent/skills</code>)? Scan and import them so Total Recall compiles them into every session.</p>
+        <p style="color:var(--muted);font-size:13px;margin-bottom:14px">Already have <code>AGENTS.md</code>, <code>.cursorrules</code>, <code>CLAUDE.md</code>, or modular <strong>Skills</strong> (under <code>.agent/skills</code>)? Scan and import them so Present compiles them into every session.</p>
         <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px">
           <input type="text" id="import-dir" placeholder="Directory to scan (default: current project)" style="flex:1;background:var(--surface);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:7px 10px;font-size:13px">
           <button class="btn btn-secondary" style="font-size:12px;padding:6px 14px;white-space:nowrap" onclick="scanRuleFiles()">🔍 Scan</button>
@@ -1368,7 +1368,7 @@
     <section class="phase" id="phase-6">
       <div class="phase-header">
         <h1>🎉 Your Brain is Live</h1>
-        <p>Total Recall is installed and ready. Here are your URLs.</p>
+        <p>Present is installed and ready. Here are your URLs.</p>
       </div>
 
       <!-- SSH Fallback Warning Card -->
@@ -1596,9 +1596,9 @@
         </div>
       </div>
 
-      <!-- Total Recall API Key -->
+      <!-- Present API Key -->
       <div class="card" style="margin-top: 24px;">
-        <h3>🔑 Total Recall API Key</h3>
+        <h3>🔑 Present API Key</h3>
         <p style="color:var(--muted);font-size:13px;margin-bottom:12px">
           This is the primary Personal Access Token (PAT) used by extensions and IDEs to securely connect to your memory vault.
         </p>
@@ -2139,7 +2139,7 @@
           adoptBtn.textContent = 'Adopt & Connect';
           adoptBtn.onclick = function (event) {
             if (event) event.preventDefault();
-            if (confirm('Are you sure you want to adopt instance ' + inst.id + ' (' + gpu + ')? Total Recall will connect and finish installation there.')) {
+            if (confirm('Are you sure you want to adopt instance ' + inst.id + ' (' + gpu + ')? Present will connect and finish installation there.')) {
               window.provisionVastAI(inst.id);
             }
           };
@@ -2426,7 +2426,7 @@
         spinner.style.animation = 'none';
       }
     } else {
-      if (status) status.innerHTML = '⚡ Installing Total Recall (' + pct + '%)';
+      if (status) status.innerHTML = '⚡ Installing Present (' + pct + '%)';
       if (log) {
         log.textContent = msg;
         log.style.color = type === 'warn' ? 'var(--yellow)' : 'var(--blue)';

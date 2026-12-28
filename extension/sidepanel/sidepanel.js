@@ -1,4 +1,4 @@
-// Total Recall — side panel
+// Present — side panel
 
 (function () {
   'use strict';
@@ -85,7 +85,7 @@
   // ---------------------------------------------------------------------------
 
   const GATE_COPY = {
-    offline: ['Brain unreachable', 'Total Recall isn’t answering at the configured address. Make sure it’s running, or change the address in connection settings.'],
+    offline: ['Brain unreachable', 'Present isn’t answering at the configured address. Make sure it’s running, or change the address in connection settings.'],
     timeout: ['Brain unreachable', 'The brain took too long to answer. It may be busy; retry in a moment.'],
     unconfigured: ['Connect your brain', 'Add an access token so the extension can read and write your memories.'],
     unauthorized: ['Access token rejected', 'The brain didn’t accept the saved token. It may have been revoked or expired; paste a new one in connection settings.'],
@@ -515,7 +515,7 @@
       const messages = [];
       if (useGrounding || extraContext) {
         const ctx = useGrounding ? await getPageContext(tab.id) : null;
-        const lines = ['The user is asking from the Total Recall browser extension. Ground your answer in their memories first.'];
+        const lines = ['The user is asking from the Present browser extension. Ground your answer in their memories first.'];
         if (useGrounding) {
           lines.push(`They are viewing: ${(ctx && ctx.title) || tab.title}\nURL: ${tab.url}`);
           if (ctx && ctx.description) lines.push(`Description: ${ctx.description}`);

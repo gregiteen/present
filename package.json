@@ -6,6 +6,7 @@
   "bin": {
     "total-recall": "bin/total-recall.mjs",
     "present": "bin/total-recall.mjs",
+    "prsnt": "bin/total-recall.mjs",
     "vibebrain": "bin/total-recall.mjs",
     "antigravity": "bin/antigravity.mjs",
     "total-recall-memory": "bin/total-recall-memory.mjs",
@@ -72,17 +73,21 @@
     "url": "git+https://github.com/gregiteen/total-recall.git"
   },
   "keywords": [
+    "present",
+    "present-cli",
+    "prsnt",
     "ai",
     "ssss",
     "memory",
+    "agent-context",
     "local-llm"
   ],
   "author": "gregiteen",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/gregiteen/total-recall/issues"
+    "url": "https://github.com/gregiteen/present/issues"
   },
-  "homepage": "https://github.com/gregiteen/total-recall#readme",
+  "homepage": "https://present.gregiteen.xyz",
   "dependencies": {
     "@gregiteen/ssss-cli": "0.18.0",
     "@simplewebauthn/server": "^13.3.2",

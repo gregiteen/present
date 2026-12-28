@@ -1,4 +1,4 @@
-// Total Recall — pure UI helpers shared by the side panel, options page and the
+// Present — pure UI helpers shared by the side panel, options page and the
 // service worker. No DOM or chrome.* access, so the same file is unit-tested
 // under vitest (see ui-helpers.spec.mjs). Exposed as `self.TRUi`.
 

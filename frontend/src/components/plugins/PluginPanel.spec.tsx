@@ -45,15 +45,15 @@ function frameBridge(source: string) {
 }
 
 describe('plugin UI boundary', () => {
-  it('exposes Home profile capability only to the writable Remote owner Home', async () => {
-    const remote = { ...plugin, id: 'vibebrain-remote', name: 'Remote fixture',
-      ui: { home: 'node-overview', elements: [{ id: 'node-overview', kind: 'panel', tag: 'tr-vibebrain-remote-home', module: './home.js' }] } } as unknown as PluginInfo
+  it('exposes Home profile capability only to the writable Present Home owner panel (including legacy alias)', async () => {
+    const remote = { ...plugin, id: 'present-home', name: 'Present Home fixture',
+      ui: { home: 'node-overview', elements: [{ id: 'node-overview', kind: 'panel', tag: 'tr-present-home', module: './home.js' }] } } as unknown as PluginInfo
     const { rerender } = render(<PluginPanel plugin={remote} />)
-    const frame = await screen.findByTitle('Remote fixture interface') as HTMLIFrameElement
+    const frame = await screen.findByTitle('Present Home fixture interface') as HTMLIFrameElement
     expect(typeof (frameHost(frame.srcdoc) as unknown as { layout?: unknown }).layout).toBe('function')
     rerender(<PluginPanel plugin={remote} readOnly />)
     await waitFor(() => {
-      const current = screen.getByTitle('Remote fixture interface') as HTMLIFrameElement
+      const current = screen.getByTitle('Present Home fixture interface') as HTMLIFrameElement
       expect((frameHost(current.srcdoc) as unknown as { layout?: unknown }).layout).toBeUndefined()
     })
     expect((frameHost(pluginFrameDocument('', 'audit-panel', 'no-layout', {}, 'audit-fixture')) as unknown as { layout?: unknown }).layout).toBeUndefined()
@@ -185,7 +185,9 @@ describe('plugin UI boundary', () => {
     expect(runPluginCommand).not.toHaveBeenCalled()
     expect(post.mock.calls[0][0].error).toBe('Operation is not available')
   })
-  it('bridges safe same-origin /remote/ navigation from sandboxed panels and rejects other targets', async () => {
+  it('bridges safe same-origin /present-home/ and /remote/ navigation from sandboxed panels and rejects other targets', async () => {
+    expect(allowedFrameNavigation('/present-home/?node=100.64.0.2')).toBe(true)
+    expect(allowedFrameNavigation('/present-home')).toBe(true)
     expect(allowedFrameNavigation('/remote/?node=100.64.0.2')).toBe(true)
     expect(allowedFrameNavigation('/remote')).toBe(true)
     expect(allowedFrameNavigation('https://evil.example/remote/')).toBe(false)

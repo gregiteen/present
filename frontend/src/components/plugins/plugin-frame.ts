@@ -121,11 +121,22 @@ export function pluginCommandTimeouts(manifest: Record<string, unknown> | undefi
 
 export function allowedFrameNavigation(value: unknown): value is string {
   if (typeof value !== 'string' || value.length === 0 || value.length > 2048 || /[\r\n]/.test(value)) return false
-  if (!value.startsWith('/remote/') && value !== '/remote') return false
+  const allowedPrefix =
+    value === '/present-home' ||
+    value.startsWith('/present-home/') ||
+    value === '/remote' ||
+    value.startsWith('/remote/')
+  if (!allowedPrefix) return false
   if (value.startsWith('//') || value.includes('\\')) return false
   try {
-    const parsed = new URL(value, 'https://total-recall.local')
-    return parsed.origin === 'https://total-recall.local' && (parsed.pathname === '/remote' || parsed.pathname.startsWith('/remote/'))
+    const parsed = new URL(value, 'https://present.local')
+    return (
+      parsed.origin === 'https://present.local' &&
+      (parsed.pathname === '/present-home' ||
+        parsed.pathname.startsWith('/present-home/') ||
+        parsed.pathname === '/remote' ||
+        parsed.pathname.startsWith('/remote/'))
+    )
   } catch {
     return false
   }

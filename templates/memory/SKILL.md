@@ -3,9 +3,9 @@ name: total-recall
 description: Portable SSSS memory and task instructions.
 ---
 
-# Total Recall
+# Present
 
-Before acting, run `total-recall context "task description" --action <actions>`.
+Before acting, run `present context "task description" --action <actions>`.
 Read the complete capsule and require `ready:true`. Overflow exits 2; raise the
 explicit budget or curate applicability before continuing. Refresh when the
 task, action, project, memory or skills change.

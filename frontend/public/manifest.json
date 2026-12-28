@@ -1,13 +1,14 @@
 {
   "name": "Present",
   "short_name": "Present",
-  "description": "See what changed, what needs attention and when your sources were last checked.",
+  "description": "Always in the present — current project decisions, portable SSSS memory, and compiled CLI actions across every coding tool and device.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#09090b",
-  "theme_color": "#111113",
+  "theme_color": "#09090b",
   "orientation": "any",
   "categories": [
+    "developer",
     "productivity",
     "utilities"
   ],

@@ -19,7 +19,7 @@ describe('account-scoped Home profile client', () => {
     await runHomeProfile('create', { version: null, label: 'Evening' }, signal)
     expect(fetch).toHaveBeenCalledTimes(2)
     for (const [url, options] of fetch.mock.calls as unknown as [string, RequestInit][]) {
-      expect(url).toBe('/api/layout-profiles/vibebrain-remote')
+      expect(url).toBe('/api/layout-profiles/present-home')
       expect(options.credentials).toBe('include')
       expect(options.signal).toBe(signal)
       const headers = new Headers(options.headers)

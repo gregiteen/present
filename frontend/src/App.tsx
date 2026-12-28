@@ -5,6 +5,7 @@ import { checkSession, logout, registerUnauthedCallback, clearUnauthedCallback, 
 import type { HealthData } from './types'
 import DashboardOverview from './components/DashboardOverview'
 import LoginPage from './pages/LoginPage'
+import PublicLandingPage from './pages/PublicLandingPage'
 import PluginStoreAddPage from './pages/PluginStoreAddPage'
 import MemoryPage from './pages/MemoryPage'
 import SettingsPage from './pages/SettingsPage'
@@ -124,6 +125,7 @@ function MainContent({ activeBrainId }: { activeBrainId: string }) {
           <Route path="/" element={isOnboardingComplete()
             ? <DashboardOverview activeBrainId={activeBrainId} />
             : <Navigate to="/onboarding" replace />} />
+          <Route path="/login" element={<Navigate to="/" replace />} />
           <Route path="/chat" element={<Navigate to="/memory" replace />} />
           <Route path="/onboarding" element={<OnboardingPage />} />
           <Route path="/memory" element={<MemoryPage activeBrainId={activeBrainId} />} />
@@ -171,11 +173,24 @@ function MainContent({ activeBrainId }: { activeBrainId: string }) {
 
 const BRAIN_STORAGE_KEY = 'total-recall-active-brain'
 const SIDEBAR_IDLE_MS = 5000
+const PUBLIC_PATHS = new Set(['/welcome', '/quickstart', '/docs'])
 
 function isMeshHostname(): boolean {
   try {
     const host = window.location?.hostname || ''
     return host.includes('.mesh.') || host.endsWith('.ts.net') || /^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(host)
+  } catch {
+    return false
+  }
+}
+
+function isPublicPortalHost(): boolean {
+  try {
+    const host = (window.location?.hostname || '').toLowerCase()
+    if (!host || host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]') return false
+    if (host.endsWith('.local') || host.endsWith('.localhost')) return false
+    if (isMeshHostname()) return false
+    return true
   } catch {
     return false
   }
@@ -261,6 +276,9 @@ function Dashboard() {
 
   function handleAuthenticated() {
     setAuthState('authed')
+    if (location.pathname === '/login') {
+      navigate('/', { replace: true })
+    }
   }
 
   const closeSidebar = useCallback(() => {
@@ -284,6 +302,15 @@ function Dashboard() {
     return () => window.clearTimeout(sidebarTimer.current)
   }, [sidebarOpen, queueSidebarClose])
 
+  if (PUBLIC_PATHS.has(location.pathname) && authState !== 'loading') {
+    return (
+      <PublicLandingPage
+        isAuthenticated={authState === 'authed'}
+        onOpenPortal={() => navigate(authState === 'authed' ? '/' : '/login')}
+      />
+    )
+  }
+
   // Loading state — blank dark screen, no flash of unprotected content
   if (authState === 'loading') {
     return (
@@ -302,8 +329,11 @@ function Dashboard() {
     )
   }
 
-  // Unauthed — show login screen only
+  // Unauthed — render public landing on public domain root, or login screen for portal/local routes
   if (authState === 'unauthed') {
+    if (location.pathname === '/' && isPublicPortalHost() && params.get('portal') !== '1' && params.get('login') !== '1') {
+      return <PublicLandingPage isAuthenticated={false} onOpenPortal={() => navigate('/login')} />
+    }
     const storeIntent = /^\/plugins\/store\/[a-z][a-z0-9-]{1,63}$/.test(location.pathname)
     return <LoginPage onAuthenticated={handleAuthenticated}
       onCancel={storeIntent ? () => navigate('/', { replace: true }) : undefined} />

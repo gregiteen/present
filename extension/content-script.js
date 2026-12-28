@@ -1,4 +1,4 @@
-// Total Recall — content script
+// Present — content script
 //
 // 1. Answers GET_PAGE_CONTEXT so the side panel and capture flows get the page's
 //    readable text, description and current selection.
@@ -191,7 +191,7 @@
     const list = el('div', 'list');
     for (const m of memories) {
       const item = el('button', 'item');
-      item.title = 'Open in Total Recall';
+      item.title = 'Open in Present';
       item.append(el('div', 'title', m.title));
       if (m.excerpt) item.append(el('div', 'excerpt', m.excerpt));
       const meta = el('div', 'meta');

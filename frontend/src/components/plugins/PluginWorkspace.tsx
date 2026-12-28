@@ -58,7 +58,7 @@ const PLUGIN_DOMAIN_BANDS: readonly PluginDomainBand[] = [
     label: 'System & Mesh',
     accent: '#38bdf8',
     bgTint: 'rgba(56, 189, 248, 0.12)',
-    ids: ['auth', 'mesh', 'deploy', 'security', 'domains', 'storage', 'vfs', 'ai-models', 'cloudroom', 'vibebrain-remote', 'operator-alerts', 'embeddings', 'git', 'code-quality', 'composable-cli', 'skill-manager'],
+    ids: ['auth', 'mesh', 'deploy', 'security', 'domains', 'storage', 'vfs', 'ai-models', 'cloudroom', 'present-home', 'operator-alerts', 'embeddings', 'git', 'code-quality', 'composable-cli', 'skill-manager'],
   },
   {
     id: 'work-automation',

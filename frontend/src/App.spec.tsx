@@ -69,6 +69,21 @@ describe('App', () => {
     });
   });
 
+  it('renders public quickstart landing page at /quickstart when unauthed and opens /login portal on click', async () => {
+    window.history.replaceState({}, '', '/quickstart');
+    vi.mocked(api.checkSession).mockResolvedValue(false);
+    render(<App />);
+
+    const landing = await screen.findByTestId('public-landing-page');
+    expect(landing).toBeInTheDocument();
+    expect(screen.getByText('Your AI tools are always in the present.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Cloud Portal →/i }));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/login');
+      expect(screen.getByTestId('login-page')).toBeInTheDocument();
+    });
+  });
+
   it('renders app layout if authed', async () => {
     vi.mocked(api.checkSession).mockResolvedValue(true);
     vi.mocked(onboarding.isOnboardingComplete).mockReturnValue(true);

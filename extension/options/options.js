@@ -1,4 +1,4 @@
-// Total Recall — options page
+// Present — options page
 
 (function () {
   'use strict';
@@ -225,7 +225,7 @@
     renderShortcuts();
 
     const foot = $('foot');
-    foot.replaceChildren(el('span', '', `Total Recall extension v${chrome.runtime.getManifest().version}`), el('span', '', 'Your data stays on your brain.'));
+    foot.replaceChildren(el('span', '', `Present extension v${chrome.runtime.getManifest().version}`), el('span', '', 'Your data stays on your brain.'));
 
     if (config.pat) $('btn-test').click();
   }

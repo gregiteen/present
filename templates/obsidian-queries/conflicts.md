@@ -1,6 +1,6 @@
 ---
 type: query
-title: "Total Recall — Conflicts"
+title: "Present — Conflicts"
 tags: [query, conflicts]
 ---
 
@@ -10,7 +10,7 @@ Nodes that contradicted existing knowledge and were quarantined for review.
 
 ```dataview
 TABLE conflict_id, new_slug, existing_slug, reason, detected_at
-FROM "Total Recall"
+FROM "Present"
 WHERE type = "conflict" AND status = "pending"
 SORT detected_at DESC
 ```
@@ -19,7 +19,7 @@ SORT detected_at DESC
 
 ```dataview
 TABLE conflict_id, resolution, resolved_at
-FROM "Total Recall"
+FROM "Present"
 WHERE type = "conflict" AND status = "resolved"
 SORT resolved_at DESC
 LIMIT 10

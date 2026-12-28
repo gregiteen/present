@@ -1,10 +1,10 @@
 import { apiFetch, API_BASE } from './_base'
 
 // Host-account preferences are intentionally outside the selected project brain.
-// Only the dedicated Remote Home panel can call this bridge. The server owns
+// Only the dedicated Present Home panel can call this bridge. The server owns
 // identity, revision validation, scope checks and layout schema validation.
 export async function runHomeProfile(action: unknown, input: unknown, signal: AbortSignal) {
-  const path = API_BASE + '/api/layout-profiles/vibebrain-remote'
+  const path = API_BASE + '/api/layout-profiles/present-home'
   if (action !== 'read' && action !== 'create' && action !== 'select' && action !== 'save') {
     throw new Error('Invalid Home profile operation.')
   }

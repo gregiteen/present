@@ -1,69 +1,67 @@
-# Present (formerly Total Recall)
+# Present
 
-Current awareness, portable SSSS memory, and compiled instructions for coding agents and connected devices. Keep facts, rules, and decisions in validated SSSS Markdown, retrieve them locally, and compile task-specific instruction capsules for connected clients.
+Always in the present — current project decisions, portable SSSS memory, compiled task capsules, and composable CLI actions across every coding tool and device.
 
-Install the `total-recall-brain` package to get both the `present` and `total-recall` CLI commands (and choose your own custom assistant and CLI command alias during onboarding or `present setup`).
+Install `present-cli` (or `@gregiteen/present`) to get the `present` command, the `prsnt` shorthand alias, and the hook-compatible `total-recall` binary. You can also configure any custom assistant name and CLI alias during onboarding (`present setup`).
 
-[Quickstart & 60-second demo](docs/QUICKSTART.md) · [MIT license](LICENSE) · [Architecture](docs/ARCHITECTURE.md) · [SSSS](docs/SSSS.md) · [Release notes](docs/developer/CHANGELOG.md) · [Support](https://github.com/gregiteen/total-recall/issues)
+[Cloud Portal & Public Docs](https://present.gregiteen.xyz) · [Quickstart & 60-second demo](docs/QUICKSTART.md) · [MIT license](LICENSE) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Architecture](docs/ARCHITECTURE.md) · [SSSS](docs/SSSS.md) · [Support](https://github.com/gregiteen/present/issues)
 
 ## Install and use
 
 ```sh
-npm install -g total-recall-brain
-present init --project        # or: total-recall init --project
-present remember fact "The application reads its port from configuration." --project
-total-recall recall "application port" --local
-total-recall context "Update application configuration" --action read,edit,test
+npm install -g present-cli
+present init --project --yes
+prsnt remember decision "The application reads its port from configuration." --slug app-port --project
+prsnt recall "application port" --local
+present context "Update application configuration" --action read,edit,test
 ```
 
-Ordinary memory commands work without a running HTTP server. Canonical state is validated SSSS Markdown; search indexes and compiled instruction surfaces are derived artifacts. Local recall does not require a model call. Semantic retrieval and generation use separately configured capabilities.
+Ordinary memory commands work 100% offline without a running HTTP server or external API key. Canonical state is validated SSSS v2 Markdown; vector and lexical search indexes and compiled instruction surfaces are derived artifacts.
 
-Run `total-recall connect --help` to discover client setup. Before a task, read its complete context capsule and require `ready:true`; connected enforcement hooks also require a current preflight receipt and Metaharness route.
+Run `present connect --help` to discover coding-client integrations (Claude Code, Codex, Gemini, Antigravity, Obsidian). Before a task, read its complete context capsule and require `ready:true`.
 
 ## Discover and compose capabilities
 
 ```sh
-total-recall --help
-total-recall plugin available
-total-recall plugin list --json
-total-recall plugin library --json
-total-recall help "run repository quality checks" --json
-total-recall composable-cli --help
+present --help
+prsnt plugin available
+prsnt plugin list --json
+prsnt plugin library --json
+prsnt help "run repository quality checks" --json
+prsnt composable-cli --help
 ```
 
-Plugins own their implementations, configuration, credentials and interfaces. Installed plugins share one host source with per-brain activation. The available and installed inventories are reported separately; their sizes depend on the installation. Auth owns credential storage and verification.
+Present Core packages portable SSSS memory plus **19 MIT-licensed default capability plugins** (`auth`, `ssss`, `mesh`, `openwiki`, `composable-cli`, `meta-harness`, `code-quality`, `security`, `embeddings`, `git`, `automations`, `operator-alerts`, `skill-manager`, `storage`, `project-manager`, `plugin-manager`, `wifi`, `creative-search`, `decision`).
 
-[Plugin import](docs/plugin-import.md) covers native and foreign manifests, MCP configurations, API specifications and generic declarations. Imported declarations retain provenance and compatibility information. Executing imported code or accessing a provider requires the applicable trust and authorization; passive import alone does not establish a working integration.
+Plugins own their implementations, configuration, credentials, and bespoke Home interfaces. Installed plugins share one host source with per-brain activation. Auth owns encrypted credential storage and session verification.
 
-For code you want to own in an application, inspect `total-recall new --help` and `total-recall plugin vendor --help` for scaffold and vendored-brick contracts.
+[Plugin import](docs/plugin-import.md) covers native and foreign manifests, MCP configurations, API specifications, and generic declarations. For standalone capability bricks you want to vendor into another application, inspect `present new --help` and `present plugin vendor --help`.
 
-## Contextual workspace
+## Minimal Sheer Surface Workspace & Present Home
 
-The dashboard hosts native plugin Homes and validated SSSS UI blocks. Search the installed block catalog with `total-recall plugin chunks --help`. Decision/Jev selects contextual compositions through the Decision owner; unavailable or abstaining providers produce a labeled fallback.
-
-The shared Help and Tools drawers support installed interfaces, shortcuts and custom markup. Owner operations remain subject to selected-brain activation and authorization. A saved credential, installed panel or active badge does not establish provider connectivity.
+The web portal (`https://present.gregiteen.xyz` or `present start` locally) hosts native plugin Homes, **Present Home** (`/present-home/`), and validated SSSS UI blocks. Search the installed block catalog with `present plugin chunks --help`. Decision/Jev selects contextual compositions through the Decision owner with labeled fallbacks when offline.
 
 ## Runtime and routing evidence
 
 ```sh
-total-recall startup check --json
-total-recall status --json
-total-recall meta-harness route "Review a repository change" --json
-total-recall meta-harness router-benchmark --help
+present startup check --json
+prsnt status --json
+present meta-harness route "Review a repository change" --json
 ```
 
-Runtime health, source tests, package installation and provider acceptance are separate checks. Router benchmark reports distinguish measured retrieval/routing results from configured priors and unmeasured provider cost or final decision accuracy.
+Runtime health, source tests, package installation, and provider acceptance are verified independently.
 
 ## Development
 
-Follow the repository's preflight, project and test instructions. Discover the configured quality gates through their owner:
+Discover and run the repository's configured quality gates through the Code Quality owner:
 
 ```sh
-total-recall code-quality --help
-total-recall code-quality run --tier full
+present code-quality --help
+present code-quality run --tier full
 npm run check:package
 npm run check:ssss-registry
 npm run check:plugin-versions
+npm run check:help
 ```
 
-The configured full checker includes the test suite. Run it on the sanctioned test host, record the actual source and exit status, and preserve failures. Release notes and the repository's push skill define publication and deployment checks.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) for development standards and vulnerability disclosure.

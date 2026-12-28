@@ -119,6 +119,8 @@ const MULTI_HARNESS_GITIGNORE = [
   'node_modules/',
   '.env*',
   '.agent/skills/total-recall/',
+  '.agent/skills/start/',
+  'openwiki/.refresh-*.json',
   '.agents/',
   '.aider*',
   '.claude/',

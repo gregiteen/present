@@ -86,7 +86,7 @@ export function PluginPanel({ plugin, elementId, readOnly = false, designCss, br
     const credentialPanel = element?.events?.includes('save-token') === true && !!element.props?.view && credentials.length === 1
     const authInventory = plugin.id === 'auth' && element?.events?.includes('auth-inventory') === true
     const authChanges = authInventory && !readOnly && element?.events?.includes('auth-credential-mutate') === true
-    const homeProfiles = !readOnly && plugin.id === 'vibebrain-remote' && element?.id === 'node-overview' && element.tag === 'tr-vibebrain-remote-home'
+    const homeProfiles = !readOnly && (plugin.id === 'present-home' || plugin.id === 'vibebrain-remote') && element?.id === 'node-overview' && (element.tag === 'tr-present-home' || element.tag === 'tr-vibebrain-remote-home')
     const paymentsProfile = plugin.id === 'payments' && element?.events?.includes('payments-profile') === true
     let active = 0
     let changingCredential = false

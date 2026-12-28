@@ -479,7 +479,7 @@ app.use(express.static(frontendDist));
 import { createRequire } from 'node:module';
 import os from 'node:os';
 
-app.get('/chat', (req, res) => {
+app.get('/chat', requireAuth, (req, res) => {
   const agentDir = configAgentDir;
   // Was `path.join(configBrainDir, 'INSTRUCTIONS.md')` -- the BRAIN dir, which is
   // `<agent>/skills/total-recall`, not the workspace root. That path never held
@@ -500,9 +500,8 @@ app.get('/chat', (req, res) => {
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Total Recall — Chat</title>
+<title>Present — Chat</title>
 <style>
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap');
   :root {
     --bg: #09090b;
     --surface: rgba(24, 24, 27, 0.6);
@@ -584,7 +583,7 @@ app.get('/chat', (req, res) => {
 
 <header>
   <span style="font-size: 20px;">⚡</span>
-  <h1>Total Recall</h1>
+  <h1>present</h1>
   <span class="badge">${nodeCount} memories</span>
   <div class="mode-bar">
     <button class="mode-btn active" id="mode-knowledge" onclick="setMode('knowledge')">Knowledge</button>
