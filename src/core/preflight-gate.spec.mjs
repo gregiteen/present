@@ -234,6 +234,37 @@ describe('decide: a denial says what happened and what to run', () => {
   });
 });
 
+describe('decide: delegated browser tools (PR-HARNESS-01)', () => {
+  const unacked = (extra = {}) => fresh({ sessionAcknowledged: () => false, sessionLapsed: () => false, promptPending: () => true, ...extra });
+  it('is a known tool class, not other', () => {
+    expect(TOOL_CLASSES).toContain('browser');
+  });
+  it('lets a shell-less browser subagent navigate under a valid directory receipt', () => {
+    expect(decide({ tool: 'browser', cwd: '/repo' }, unacked())).toEqual({ decision: 'allow', rule: 'receipt:fresh' });
+  });
+  it('still needs the directory receipt', () => {
+    expect(decide({ tool: 'browser', cwd: '/repo' }, noReceipt)).toMatchObject({ decision: 'deny', rule: 'receipt' });
+  });
+  it('still waits for unread capsule parts', () => {
+    const pendingDelivery = () => ({ nextPart: 2, totalParts: 4, use: 'total-recall tr-preflight --ack --part 2' });
+    expect(decide({ tool: 'browser' }, unacked({ pendingDelivery }))).toMatchObject({ decision: 'deny', rule: 'receipt:pending-parts' });
+  });
+  it('stays open under a brain the session has not loaded, like a read', () => {
+    const arrival = () => ({ brain: '/other', use: 'cd /other && total-recall context "x"', told: true });
+    expect(decide({ tool: 'browser' }, unacked({ arrival })).decision).toBe('allow');
+  });
+  it('does not open other working classes for an unacknowledged session', () => {
+    for (const tool of ['write', 'mcp', 'other']) {
+      expect(decide({ tool, path: 'a' }, unacked()).decision, tool).toBe('deny');
+    }
+  });
+  it('admits source-checkout node bin/total-recall.mjs fs grep as an owner search', () => {
+    const consulted = fresh({ recentConsult: () => true });
+    expect(decide({ tool: 'shell', command: 'node /repo/bin/total-recall.mjs fs grep "foo" src' }, consulted).decision).toBe('allow');
+    expect(decide({ tool: 'shell', command: 'node /repo/bin/total-recall.mjs fs grep "foo" src | head' }, consulted).decision).toBe('deny');
+  });
+});
+
 describe('decide: with a fresh receipt', () => {
   it('allows ordinary work', () => {
     for (const tool of ['write', 'web', 'mcp', 'agent', 'other']) expect(decide({ tool }, fresh()).decision, tool).toBe('allow');

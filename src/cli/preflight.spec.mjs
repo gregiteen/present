@@ -1475,6 +1475,20 @@ describe('Antigravity non-truncating paged tr-preflight delivery (real process)'
       touchProjectManager(fs.realpathSync(checkout), session, { home: isolated });
       expect(agyGate({ tool: 'write', path: path.join(checkout, 'app.mjs') }).code).toBe(0);
 
+      // PR-HARNESS-01 real-process check: a shell-less browser subagent has its own conversationId
+      // with no session acknowledgement, and passes on the directory receipt for `browser` tools
+      // while `write` from that same unacknowledged session stays denied.
+      const subBrowser = spawnSync(process.execPath, [BIN, 'preflight', 'gate'], {
+        cwd: checkout, env, input: JSON.stringify({ tool: 'browser', cwd: checkout, conversationId: 'browser-subagent-unacked' }), encoding: 'utf8',
+      });
+      expect(subBrowser.status, subBrowser.stderr).toBe(0);
+      expect(JSON.parse(subBrowser.stdout.trim()).decision).toBe('allow');
+      const subWrite = spawnSync(process.execPath, [BIN, 'preflight', 'gate'], {
+        cwd: checkout, env, input: JSON.stringify({ tool: 'write', path: path.join(checkout, 'app.mjs'), cwd: checkout, conversationId: 'browser-subagent-unacked' }), encoding: 'utf8',
+      });
+      expect(subWrite.status).toBe(2);
+      expect(JSON.parse(subWrite.stdout.trim()).decision).toBe('deny');
+
       // Exercise the real PreInvocation entrypoint with isolated operational evidence.
       const alertsDir = path.join(agent, 'skills', 'total-recall', 'alerts');
       fs.mkdirSync(alertsDir, { recursive: true });

@@ -514,6 +514,7 @@ export function forgetCapsuleDeliveries(session, { home = os.homedir() } = {}) {
 
 const skillIndexPath = (root, home) => path.join(stateDir(home), `skillrules-index-${rootKey(brainRootOf(root))}.json`);
 const skillRulesPath = (root, session, home) => path.join(stateDir(home), scoped('skillrules', brainRootOf(root), session));
+const sessionSkillRulesPath = (session, home) => path.join(stateDir(home), `skillrules-session-${sessionKey(session)}.stamp`);
 
 /** Which skills hold rules under this brain, as `{ id: { hash, count } }`. Written by `context`, so the gate never loads a vault. */
 export function writeSkillRuleIndex(root, skills, { home = os.homedir(), now = Date.now() } = {}) {
@@ -525,22 +526,42 @@ export function readSkillRuleIndex(root, { home = os.homedir() } = {}) {
   return skills && typeof skills === 'object' && !Array.isArray(skills) ? skills : null;
 }
 
-/** What this session was handed for each skill, and which skills it has loaded: `{ delivered: { id: { hash, at } }, loaded: { id: at } }`. */
+/**
+ * What this session was handed for each skill, and which skills it has loaded:
+ * `{ delivered: { id: { hash, at } }, loaded: { id: at } }`.
+ * Merges session-wide deliveries so identical global skill-rule hashes (checked by exact SHA-256
+ * hash at the gate) carry across repositories in the same session without re-denial (PR-HARNESS-06).
+ * If another repository has different rules for that skill, its index hash differs and the gate
+ * still requires `context --skill <id>`.
+ */
 export function skillRuleState(root, session, { home = os.homedir() } = {}) {
-  const record = session ? newestRecord(skillRulesPath(root, session, home)) : null;
-  return { delivered: record?.delivered || {}, loaded: record?.loaded || {} };
+  if (!session) return { delivered: {}, loaded: {} };
+  const brainRecord = newestRecord(skillRulesPath(root, session, home));
+  const sessionRecord = newestRecord(sessionSkillRulesPath(session, home));
+  const delivered = { ...(sessionRecord?.delivered || {}) };
+  for (const [id, entry] of Object.entries(brainRecord?.delivered || {})) {
+    if (!delivered[id] || (entry?.at || 0) >= (delivered[id]?.at || 0)) delivered[id] = entry;
+  }
+  return { delivered, loaded: brainRecord?.loaded || {} };
 }
 
 function updateSkillRuleState(root, session, change, { home = os.homedir(), now = Date.now() } = {}) {
-  const state = skillRuleState(root, session, { home });
+  const brainRecord = newestRecord(skillRulesPath(root, session, home));
+  const state = { delivered: { ...(brainRecord?.delivered || {}) }, loaded: { ...(brainRecord?.loaded || {}) } };
   change(state);
   return writeBookkeeping(skillRulesPath(root, session, home), (target) => fs.writeFileSync(target, JSON.stringify({ at: now, ...state }), { mode: 0o600 }));
 }
 
 /** This session has just been handed these skills' rules: `{ id: hash }`. */
 export function recordSkillRuleDelivery(root, session, hashes, options = {}) {
+  const home = options.home ?? os.homedir();
   const now = options.now ?? Date.now();
-  return updateSkillRuleState(root, session, (state) => { for (const [id, hash] of Object.entries(hashes)) state.delivered[id] = { hash, at: now }; }, options);
+  const brainWritten = updateSkillRuleState(root, session, (state) => { for (const [id, hash] of Object.entries(hashes)) state.delivered[id] = { hash, at: now }; }, { home, now });
+  const prevSession = newestRecord(sessionSkillRulesPath(session, home));
+  const sessionDelivered = { ...(prevSession?.delivered || {}) };
+  for (const [id, hash] of Object.entries(hashes)) sessionDelivered[id] = { hash, at: now };
+  writeBookkeeping(sessionSkillRulesPath(session, home), (target) => fs.writeFileSync(target, JSON.stringify({ at: now, delivered: sessionDelivered }), { mode: 0o600 }));
+  return brainWritten;
 }
 
 /** This session read a skill's file, so that skill's rules are owed to it. */
@@ -694,7 +715,7 @@ export function sessionHasStanding(root, session, { limitMs = DEFAULT_MAX_AGE_MS
 
 /** Session stamps are one small file per session, so old ones go when anyone acknowledges. */
 function pruneSessionStamps(home, now, keepMs = 7 * 24 * 60 * 60 * 1000) {
-  const pattern = /^((session-ack|route|route-warned|prompt|codex-delivery|agy-delivery)-[0-9a-f]{16}|(session-ack|route|route-warned|capsule|arrival|skillrules|attention)-[0-9a-f]+-[0-9a-f]{16}|caller-(ack|context|check)-[0-9a-f]+)\.stamp$/;
+  const pattern = /^((session-ack|route|route-warned|prompt|codex-delivery|agy-delivery|skillrules-session)-[0-9a-f]{16}|(session-ack|route|route-warned|capsule|arrival|skillrules|attention)-[0-9a-f]+-[0-9a-f]{16}|caller-(ack|context|check)-[0-9a-f]+)\.stamp$/;
   for (const dir of stateDirs(home)) {
     let names = [];
     try { names = fs.readdirSync(dir); } catch { continue; }

@@ -457,6 +457,20 @@ describe('skill rules are tracked per session', () => {
     forgetCapsuleDeliveries('s1', { home });
     expect(skillRuleState(root, 's1', { home }).delivered).toEqual({});
   });
+  it('carries identical global skill-rule deliveries across repositories in the same session (PR-HARNESS-06)', () => {
+    const other = path.join(path.dirname(root), 'other-repo');
+    fs.mkdirSync(path.join(other, '.agent', 'skills', 'total-recall'), { recursive: true });
+    recordSkillRuleDelivery(root, 's-cross', { git: 'hash-git-v1', plugin: 'hash-plugin-a' }, { home, now: 100 });
+    // Another repository sees the delivered hashes; exact-hash comparison at the gate accepts matching global rules
+    // and rejects a different per-repo hash (hash-plugin-b !== hash-plugin-a).
+    const otherState = skillRuleState(other, 's-cross', { home });
+    expect(otherState.delivered.git).toEqual({ hash: 'hash-git-v1', at: 100 });
+    expect(otherState.delivered.plugin).toEqual({ hash: 'hash-plugin-a', at: 100 });
+    expect(otherState.delivered.plugin.hash).not.toBe('hash-plugin-b');
+    // Compaction clears both per-brain and session-wide skill rule stamps.
+    forgetCapsuleDeliveries('s-cross', { home });
+    expect(skillRuleState(other, 's-cross', { home }).delivered).toEqual({});
+  });
 });
 
 describe('the gate tells a capsule command who is running it', () => {

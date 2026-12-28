@@ -46,6 +46,30 @@ describe('total-recall fs — the owning CLI for reading and finding files', () 
     const none = grepTracked({ rest: ['zzz'] }, { cwd: dir, run: git });
     expect(none.matches).toEqual([]);
   });
+  it('searches directly in a folder that is not a Git checkout (PR-HARNESS-03)', () => {
+    const git = (bin, argv, options) => spawnSync(bin, argv, { ...options, env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(dir) } });
+    const out = grepTracked({ rest: ['ONE'] }, { cwd: dir, run: git });
+    expect(out).toMatchObject({ source: 'walk', matches: ['a.txt:1:one'], exit: 0 });
+    const scoped = grepTracked({ rest: ['const', 'src'] }, { cwd: dir, run: git });
+    expect(scoped.matches.sort()).toEqual(['src/b.mjs:1:const x = 1;', 'src/deep/c.mjs:1:export const y = 2;']);
+    expect(grepTracked({ rest: ['zzz'] }, { cwd: dir, run: git })).toMatchObject({ matches: [], exit: 1 });
+  });
+  it('searches a named ignored path that Git does not track', () => {
+    const git = (bin, argv, options) => spawnSync(bin, argv, options);
+    fs.mkdirSync(path.join(dir, 'docs'));
+    fs.writeFileSync(path.join(dir, 'docs', 'plan.md'), 'PR-LAUNCH-01 review\n');
+    fs.writeFileSync(path.join(dir, '.gitignore'), 'docs\n');
+    spawnSync('git', ['init', '-q'], { cwd: dir });
+    spawnSync('git', ['add', '-A'], { cwd: dir });
+    expect(grepTracked({ rest: ['PR-LAUNCH-01'] }, { cwd: dir, run: git }).matches).toEqual([]);
+    expect(grepTracked({ rest: ['PR-LAUNCH-01', 'docs'] }, { cwd: dir, run: git })).toMatchObject({ source: 'walk', matches: ['docs/plan.md:1:PR-LAUNCH-01 review'] });
+  });
+  it('refuses option-like search text and accepts it after --', () => {
+    const git = (bin, argv, options) => spawnSync(bin, argv, options);
+    expect(() => grepTracked({ rest: ['-i', 'one'] }, { cwd: dir, run: git })).toThrow(/looks like an option/);
+    fs.writeFileSync(path.join(dir, 'flags.txt'), 'use -i here\n');
+    expect(grepTracked({ rest: ['--', '-i', 'flags.txt'] }, { cwd: dir, run: git }).matches).toEqual(['flags.txt:1:use -i here']);
+  });
   it('prints usage on --help without doing work', () => {
     const out = spawnSync(process.execPath, [BIN, 'fs', '--help'], { encoding: 'utf8' });
     expect(out.status, out.stderr).toBe(0);

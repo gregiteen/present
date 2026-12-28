@@ -118,6 +118,19 @@ describe('Antigravity fail-closed paged preflight delivery', () => {
     expect(deliverAgyPart({ root, session, requestedPart: 2, ...opts }).ok).toBe(false);
   });
 
+  it('completes the staged repository when a part is read from another folder in the same session (PR-HARNESS-04)', () => {
+    const body = 'B'.repeat(AGY_MAX_CHUNK_BYTES * 2 + 1);
+    stageAgyAcknowledgment({ root, session, body, result: makeResult(), ...opts });
+    const elsewhere = path.join(tmp, 'parent-folder');
+    const p2 = deliverAgyPart({ root: elsewhere, session, requestedPart: 2, ...opts });
+    expect(p2, p2.problems?.join('; ')).toMatchObject({ ok: true, part: 2 });
+    const p3 = deliverAgyPart({ root: elsewhere, session, requestedPart: 3, ...opts });
+    expect(p3).toMatchObject({ ok: true, complete: true });
+    expect(checkReceipt(root, opts).ok).toBe(true);
+    expect(sessionHasStanding(root, session, opts)).toBe(true);
+    expect(lastSessionAck(session, opts)).toMatchObject({ root });
+  });
+
   it('supports --continue as an alias for the next sequential part', () => {
     const body = 'A'.repeat(AGY_MAX_CHUNK_BYTES * 2 + 1);
     const staged = stageAgyAcknowledgment({ root, session, body, result: makeResult(), ...opts });

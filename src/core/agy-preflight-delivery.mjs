@@ -149,15 +149,16 @@ export function stageAgyAcknowledgment({
  * Refuses out-of-order/skipped parts, stale prompts, or changed rules/skills (fail-closed).
  */
 export function deliverAgyPart({
-  root, session, requestedPart = null, continueNext = false, home = os.homedir(), now = Date.now(),
+  root: callerRoot, session, requestedPart = null, continueNext = false, home = os.homedir(), now = Date.now(),
 }) {
   const pending = readAgyPending(session, { home });
   if (!pending) {
     return { ok: false, problems: ['There is no pending Antigravity preflight delivery for this session. Run --ack again.'] };
   }
-  if (pending.root !== root) {
-    return { ok: false, problems: [`Pending Antigravity preflight delivery belongs to ${pending.root}, not ${root}. Run --ack again in this directory.`] };
-  }
+  // The delivery belongs to the session, and its record names the repository it was staged for.
+  // The printed next-part command carries no folder, so a part read from another folder in the
+  // same session completes the staged repository's acknowledgement (PR-HARNESS-04).
+  const root = pending.root || callerRoot;
   const failAndClear = problem => {
     clearAgyDelivery(session, { home, now });
     return { ok: false, problems: [problem] };

@@ -51,7 +51,16 @@ import { DEFAULT_GATE_MODE } from './gate-mode.mjs';
 import { ACK_COMMAND } from './preflight-receipt.mjs';
 import { resolveRegisteredRepoRoot } from './brain-registry.mjs';
 
-export const TOOL_CLASSES = ['shell', 'read', 'write', 'search', 'web', 'mcp', 'agent', 'meta', 'ui', 'other'];
+export const TOOL_CLASSES = ['shell', 'read', 'write', 'search', 'web', 'mcp', 'agent', 'browser', 'meta', 'ui', 'other'];
+/**
+ * Classes whose calls come from, or start, delegated work. `agent` starts a subagent; `browser`
+ * is page navigation and reading, which harnesses give only to browser subagents. A browser
+ * subagent has no shell, so it can never acknowledge, and a harness such as Antigravity sends
+ * no subagent marker. These classes skip the per-session and new-prompt acknowledgement; the
+ * directory receipt, control-plane and pending-delivery checks still apply (PR-HARNESS-01).
+ */
+const DELEGATED_CLASSES = new Set(['agent', 'browser']);
+const READ_LIKE_CLASSES = ['read', 'search', 'web', 'agent', 'browser'];
 export const SWEEP_CONSULT_MS = 15 * 60 * 1000;
 /** Where a failure in this gate gets fixed: its own package. */
 export const GATE_PACKAGE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -200,12 +209,20 @@ function isOwnerSearch(command) {
   const raw = String(command || '').trim();
   const prefix = /^(?:cd[ \t]+("[^"]*"|'[^']*'|[^\s;&|`<>$()]+)[ \t]*&&[ \t]*|env[ \t]+-C[ \t]+("[^"]*"|'[^']*'|[^\s;&|`<>$()]+)[ \t]+)/.exec(raw);
   const text = prefix ? raw.slice(prefix[0].length) : raw;
-  if (!/^total-recall fs grep [^\n]+$/.test(text)) return false;
+  if (!/^(?:(?:npx[ \t]+)?total-recall|node[ \t]+[^\s;&|`<>$()]*bin\/total-recall\.mjs)[ \t]+fs[ \t]+grep[ \t]+[^\n]+$/.test(text)) return false;
   // A redirect (`>`, `>>`, `<`) is a shell operator, not a word; shellCommands keeps it
   // inside a word, so check the raw text for any operator before trusting the parse.
   if (/[|&;`$()<>]/.test(blankLiterals(text))) return false;
   const commands = shellCommands(text);
-  return commands.length === 1 && commands[0].words[0] === 'total-recall' && commands[0].words[1] === 'fs' && commands[0].words[2] === 'grep' && !commands[0].words.some(w => /[|&;`$]/.test(w));
+  if (commands.length !== 1) return false;
+  const words = commands[0].words;
+  if (words.some(w => /[|&;`$]/.test(w))) return false;
+  let i = 0;
+  if (words[i] === 'npx' && words[i + 1] === 'total-recall') i = 2;
+  else if (words[i] === 'total-recall') i = 1;
+  else if (words[i] === 'node' && /bin\/total-recall\.mjs$/.test(words[i + 1] || '')) i = 2;
+  else return false;
+  return words[i] === 'fs' && words[i + 1] === 'grep' && Boolean(words[i + 2]);
 }
 
 /**
@@ -951,6 +968,7 @@ export function decide(call, deps) {
     const cpDenial = controlPlaneWriteDenial(call, call?.cwd);
     if (cpDenial) return cpDenial;
 
+    const delegated = DELEGATED_CLASSES.has(tool);
     const pending = tool !== 'agent' && deps.pendingDelivery ? deps.pendingDelivery() : null;
     if (pending) {
       return deny('receipt:pending-parts',
@@ -964,7 +982,7 @@ export function decide(call, deps) {
       return deny('receipt', `TR-PREFLIGHT gate: ${receipt.problems[0] || 'check failed'} (directory: ${call.cwd || 'unknown'}).${staleness(receipt)} `
         + `No work may start until it passes. ${OPEN_COMMANDS} ${nextStep(call, deps)}`, ackCommandFor(deps));
     }
-    if (tool !== 'agent' && deps.sessionAcknowledged && !deps.sessionAcknowledged(receipt)) {
+    if (!delegated && deps.sessionAcknowledged && !deps.sessionAcknowledged(receipt)) {
       const lapsed = deps.sessionLapsed ? deps.sessionLapsed(receipt) : false;
       const state = lapsed === 'compacted'
         ? `this session was compacted or cleared, so it no longer has the rules it acknowledged (directory: ${call.cwd || 'unknown'}).`
@@ -975,7 +993,7 @@ export function decide(call, deps) {
         : `this session has not acknowledged (directory: ${call.cwd || 'unknown'}). A receipt from another agent does not count.`;
       return deny('receipt:session', `TR-PREFLIGHT gate: ${state} ${nextStep(call, deps)}`, ackCommandFor(deps));
     }
-    if (tool !== 'agent' && deps.promptPending && deps.promptPending()) {
+    if (!delegated && deps.promptPending && deps.promptPending()) {
       return deny('receipt:prompt', `TR-PREFLIGHT gate: the user sent a new instruction after this session's acknowledgement, which was for earlier work (directory: ${call.cwd || 'unknown'}). Acknowledge for the new task before any tool call. ${nextStep(call, deps)}`, ackCommandFor(deps));
     }
     const trackedSearch = tool === 'shell' && isTrackedSearch(call.command);
@@ -996,7 +1014,7 @@ export function decide(call, deps) {
     const notes = [];
     const arrival = deps.arrival ? deps.arrival() : null;
     if (arrival) {
-      const open = ['read', 'search', 'web', 'agent'].includes(tool) || (tool === 'shell' && isPlainTotalRecall(call.command));
+      const open = READ_LIKE_CLASSES.includes(tool) || (tool === 'shell' && isPlainTotalRecall(call.command));
       if (!open) {
         return deny('arrival', `TR-PREFLIGHT gate: this session is working under the brain at ${arrival.brain}, which has its own rules and skills, and it has not received them. Run this on its own, with nothing piped, chained or redirected, and read everything it prints: ${arrival.use} An acknowledgement made there clears it too.`, arrival.use);
       }
@@ -1007,7 +1025,7 @@ export function decide(call, deps) {
     // Rules held for a skill are owed before its commands run, and once its file was read (R-RB10).
     const due = deps.skillRules ? deps.skillRules(tool === 'shell' ? skillCommands(call.command) : []) : null;
     if (due) {
-      const open = !due.command && (['read', 'search', 'web', 'agent'].includes(tool) || (tool === 'shell' && isPlainTotalRecall(call.command)));
+      const open = !due.command && (READ_LIKE_CLASSES.includes(tool) || (tool === 'shell' && isPlainTotalRecall(call.command)));
       if (!open) {
         return deny(`skill-rules:${due.skill}`, `TR-PREFLIGHT gate: the ${due.skill} skill holds ${due.count} rule${due.count === 1 ? '' : 's'} this session has not received. `
           + `${due.command ? `\`total-recall ${due.skill}\` commands stay` : 'This session loaded that skill, so working tools stay'} denied until it has. `
@@ -1110,6 +1128,7 @@ function inlineInterpreters(text) {
   return null;
 }
 
+
 function cliFirstDenial(command) {
   if (isPlainTotalRecall(command)) return null;
   const inline = inlineInterpreters(command);
@@ -1185,3 +1204,4 @@ function cliFirstDenial(command) {
     return whenGateFails(call, err);
   }
 }
+

@@ -16,7 +16,8 @@ const USAGE = `Usage: total-recall fs <command>
   read <path> [--lines A-B] [--json]     Print a file's text (optionally a line range)
   list [dir] [--json]                    List a directory (name, type, size)
   find <pattern> [dir] [--json]          Find files whose path or name matches a glob
-  grep <text> [paths...] [--json]        Search tracked files for literal text (no shell)
+  grep <text> [paths...] [--json]        Search for literal text (no shell): tracked files through Git,
+                                         named paths and non-Git folders directly
   help                                   This message
 
   Options: --limit N (default 200), --max-bytes N (default 200000), --allow-outside
@@ -127,13 +128,65 @@ export function findFiles(args, { cwd = process.cwd() } = {}) {
 }
 
 /**
+ * Literal, case-insensitive search outside a Git checkout: a bounded, read-only file walk with
+ * the same path limits as every other `fs` form (PR-HARNESS-03). Skips `.git`, `node_modules`,
+ * binary files and files over 2 MB.
+ */
+export function grepWalk(text, targets, { cwd = process.cwd(), args = {} } = {}) {
+  const needle = String(text).toLowerCase();
+  const matches = [];
+  const MAX_MATCHES = 1001;
+  const MAX_FILE_BYTES = 2 * 1024 * 1024;
+  let files = 0;
+  const scan = (file) => {
+    if (matches.length >= MAX_MATCHES || files >= 20_000) return;
+    files += 1;
+    let raw;
+    try {
+      if (fs.statSync(file).size > MAX_FILE_BYTES) return;
+      raw = fs.readFileSync(file);
+    } catch { return; }
+    if (raw.subarray(0, 8000).includes(0)) return;
+    const rel = path.relative(cwd, file).split(path.sep).join('/') || path.basename(file);
+    const lines = raw.toString('utf8').split('\n');
+    for (let i = 0; i < lines.length && matches.length < MAX_MATCHES; i++) {
+      if (lines[i].toLowerCase().includes(needle)) matches.push(`${rel}:${i + 1}:${lines[i]}`);
+    }
+  };
+  const walk = (dir) => {
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (entry.name === 'node_modules' || entry.name === '.git') continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile()) scan(full);
+    }
+  };
+  for (const target of targets) {
+    const resolved = safePath(target, cwd, args);
+    let stat;
+    try { stat = fs.statSync(resolved); } catch { throw new Error(`${target} does not exist`); }
+    if (stat.isDirectory()) walk(resolved); else scan(resolved);
+  }
+  return matches;
+}
+
+/**
  * Literal search over tracked files through Git — the same contract the gate's tracked-search
- * admission accepts. Runs `git grep` with the fixed flag set so the result is stable.
+ * admission accepts. Runs `git grep` with the fixed flag set so the result is stable. Outside a
+ * Git checkout it falls back to `grepWalk`, so the owner search works in every permitted folder.
  */
 export function grepTracked(args, { cwd = process.cwd(), run = null } = {}) {
-  const text = args.rest[0];
+  let rest = args.rest;
+  const explicit = rest[0] === '--';
+  if (explicit) rest = rest.slice(1);
+  const text = rest[0];
   if (!text) throw new Error('usage: total-recall fs grep <text> [paths...]');
-  const paths = args.rest.slice(1);
+  if (!explicit && text.startsWith('-')) {
+    throw new Error(`fs grep: "${text}" looks like an option, and fs grep takes none. Search is always literal and case-insensitive. To search for text that starts with "-", run: total-recall fs grep -- "${text}" [paths]`);
+  }
+  const paths = rest.slice(1);
   const base = paths.length ? safePath('.', cwd, args) : cwd;
   const argv = ['-c', 'grep.fallbackToNoIndex=false', 'grep', '--no-color', '--no-textconv', '--no-recurse-submodules', '-n', '-i', '-I', '-F', '-e', text, '--', ...(paths.length ? paths : ['.'])];
   // Read-only Git owner: the same `git` the repository ships.
@@ -142,12 +195,22 @@ export function grepTracked(args, { cwd = process.cwd(), run = null } = {}) {
   try { result = exec('git', argv, { cwd: base, encoding: 'utf8', timeout: 30_000, maxBuffer: 10 * 1024 * 1024 }); }
   catch (error) { throw new Error(`git grep failed: ${error.message}`); }
   if (result.error) throw new Error(`git grep failed: ${result.error.message}`);
-  const lines = String(result.stdout || '').split('\n').filter(Boolean);
-  if (lines.length === 0 && result.status !== 1) {
-    const detail = String(result.stderr || '').trim();
+  let lines = String(result.stdout || '').split('\n').filter(Boolean);
+  const detail = String(result.stderr || '').trim();
+  let source = 'git';
+  if (lines.length === 0 && result.status !== 1 && /not a git repository|outside repository/i.test(detail)) {
+    lines = grepWalk(text, paths.length ? paths : ['.'], { cwd, args });
+    source = 'walk';
+  } else if (lines.length === 0 && result.status === 1 && paths.length) {
+    // Git searches tracked files only. A path the caller named may be ignored or untracked (for
+    // example vault-backed project documents), so a named path is searched directly before
+    // reporting no match.
+    const walked = grepWalk(text, paths, { cwd, args });
+    if (walked.length) { lines = walked; source = 'walk'; }
+  } else if (lines.length === 0 && result.status !== 1) {
     throw new Error(`git grep exited ${result.status}${detail ? `: ${detail}` : ''}`);
   }
-  return { text, paths: paths.length ? paths : ['.'], matches: lines.slice(0, 1000), truncated: lines.length > 1000, exit: result.status };
+  return { text, paths: paths.length ? paths : ['.'], source, matches: lines.slice(0, 1000), truncated: lines.length > 1000, exit: source === 'walk' ? (lines.length ? 0 : 1) : result.status };
 }
 
 export default async function fsCommand(args = []) {
