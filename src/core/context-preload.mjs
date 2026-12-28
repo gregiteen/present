@@ -190,7 +190,7 @@ export function buildPreloadedActionSets(nodes = [], { projectRoot = process.cwd
 
 /**
  * Pre-warm binary vector sidecars, 5-doc project summary, `rules verify`, and action rule sets
- * for one repository brain scope. Awaits all operations (`[anti-patterns-175554a0]`).
+ * for one repository brain scope. Awaits all operations rather than detaching them.
  */
 export async function preloadRepositoryContext({
   root,

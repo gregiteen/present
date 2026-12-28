@@ -235,19 +235,20 @@ Core Invariants`
     const globalVault = path.join(root(home), 'memory-vault');
     const projectVault = path.join(root(project), 'memory-vault');
     const plugins = path.join(home, 'plugins');
-    const runtime = path.join(plugins, 'meta-harness');
+    const runtime = path.join(plugins, 'ai-models');
     const skillManager = path.join(plugins, 'skill-manager');
     fs.mkdirSync(runtime, { recursive: true });
     fs.mkdirSync(skillManager);
     fs.mkdirSync(projectVault, { recursive: true });
     fs.writeFileSync(path.join(runtime, 'plugin.json'), JSON.stringify({
-      id: 'meta-harness', name: 'Reasoning fixture', version: '1.0.0', description: 'Deterministic included-plan review', scaffold: true,
-      runtime: { modules: { 'reasoning-runtime': 'reason.mjs' } },
+      id: 'ai-models', name: 'Inference fixture', version: '1.0.0', description: 'Deterministic tool-free review inference', scaffold: true,
+      runtime: { modules: { 'inference-runtime': 'infer.mjs' } },
     }));
-    fs.writeFileSync(path.join(runtime, 'reason.mjs'), `
-      export async function callIncludedPlanRuntime(payload) {
+    fs.writeFileSync(path.join(runtime, 'infer.mjs'), `
+      export async function invokeInference({ messages }) {
+        const payload = messages.find(m => m.role === 'user')?.content || '';
         const { candidate, neighbours, skillText } = JSON.parse(payload);
-        if (candidate.slug === 'offline') throw new Error('No included plan is available');
+        if (candidate.slug === 'offline') throw new Error('No review model is available');
         return JSON.stringify({ contradicts: [...neighbours.filter(node => node.slug === 'old-rule'),
           ...skillText.filter(node => candidate.text.startsWith('Delete'))].map(node => ({
           slug: node.slug, quote_new: candidate.text, quote_old: node.text,

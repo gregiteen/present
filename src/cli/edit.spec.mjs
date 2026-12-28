@@ -5,7 +5,7 @@ import path from 'node:path';
 import matter from 'gray-matter';
 import edit, { applyEdit, findNodeFile, parseEditArgs, directReviewRequest, directReviewVerdict } from './edit.mjs';
 
-vi.mock('../core/runtime.mjs', () => ({ callIncludedPlanRuntime: async () => '{"contradicts":[]}' }));
+vi.mock('../core/review-model.mjs', () => ({ callReviewModel: async () => '{"contradicts":[]}' }));
 
 const baseNode = {
   type: 'memory',

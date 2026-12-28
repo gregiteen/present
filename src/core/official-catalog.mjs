@@ -150,7 +150,7 @@ export function parsePinnedGithubSource(source) {
 
 /**
  * Direct client-side GitHub `topic:present-plugin` repository discovery.
- * Strips all social-proof counters (stars, forks, watchers, score) per preferences-8b00a499.
+ * Strips all social-proof counters (stars, forks, watchers, score).
  * Degrades cleanly offline without throwing.
  */
 export async function searchCommunityPlugins({

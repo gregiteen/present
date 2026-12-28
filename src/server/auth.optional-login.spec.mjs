@@ -16,7 +16,7 @@ vi.mock('../core/plugin-runtime.mjs', () => ({
 }));
 vi.mock('../core/config.mjs', () => ({ brainDir: '/x', nodeEnv: 'test' }));
 vi.mock('../core/auth-guard.mjs', () => ({ authGuard: {} }));
-vi.mock('./keys.mjs', () => ({ findValidKeyByToken: () => null, keyHasAnyScope: () => false, recordKeyUsage: () => {}, recordKeyOutcome: () => {} }));
+vi.mock('./keys.mjs', () => ({ findValidKeyByToken: () => null, keyHasAnyScope: () => false, recordKeyUsage: () => {}, recordKeyUsageAsync: async () => {}, recordKeyOutcome: () => {}, recordKeyOutcomeAsync: async () => {} }));
 vi.mock('../core/logger.mjs', () => ({ logger: {} }));
 
 const { requireAuth, loginRequired } = await import('./auth.mjs');
