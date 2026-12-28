@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ackDirectory, callerArguments, capsuleVerb, controlPlaneWriteDenial, decide, findOwnedCommand, GATE_PACKAGE, gatePackageBroken, isAckCommand, isCheckCommand, isPlainTotalRecall, isProjectDocPath, isRepoSweep, isSatisfyingCommand, skillCommands, skillOfPath, skillOfPayload, SWEEP_CONSULT_MS, TOOL_CLASSES, whenGateFails } from './preflight-gate.mjs';
+import { ackDirectory, callerArguments, capsuleVerb, controlPlaneWriteDenial, decide, directMetaharnessDenial, findOwnedCommand, GATE_PACKAGE, gatePackageBroken, isAckCommand, isCheckCommand, isPlainTotalRecall, isProjectDocPath, isRepoSweep, isSatisfyingCommand, skillCommands, skillOfPath, skillOfPayload, SWEEP_CONSULT_MS, TOOL_CLASSES, whenGateFails } from './preflight-gate.mjs';
 
 describe('compact in the gate', () => {
   it('is open when plain and closed when chained or piped', () => {
@@ -745,5 +745,48 @@ describe('Project Manager before task work', () => {
     expect(isProjectDocPath('src/app.mjs')).toBe(false);
     expect(isProjectDocPath('docs/projects/in-progress/X/notes.md')).toBe(false);
     expect(isProjectDocPath('README.md')).toBe(false);
+  });
+});
+
+describe('Project-Manager-only Metaharness gate', () => {
+  it('routes direct submissions through the decision path and keeps inspection open', () => {
+    const check = command => decide({ tool: 'shell', command }, fresh());
+    expect(check('present meta-harness dispatch --stdin')).toMatchObject({
+      decision: 'deny', rule: 'metaharness:project-manager-only',
+    });
+    for (const command of ['present meta-harness status', 'total-recall meta-harness dispatch --help',
+      'total-recall project-manager plan', 'present project-manager run --help']) {
+      expect(check(command).decision, command).toBe('allow');
+    }
+  });
+
+  it('denies direct meta-harness orchestrate, dispatch, and execute submissions', () => {
+    for (const cmd of [
+      'total-recall meta-harness orchestrate "fix bug" --execute',
+      'total-recall meta-harness orchestrate "plan feature"',
+      'total-recall meta-harness dispatch --stdin',
+      'total-recall meta-harness route "fix bug" --execute',
+      'total-recall meta-harness coordinate "fix bug" --execute',
+      'total-recall cli-agents orchestrate "fix bug" --execute',
+      'total-recall meta-harness fork mx1234',
+      'total-recall meta-harness resume mx1234 "go"',
+    ]) {
+      const denied = directMetaharnessDenial(cmd);
+      expect(denied?.decision, cmd).toBe('deny');
+      expect(denied?.rule, cmd).toBe('metaharness:project-manager-only');
+    }
+  });
+
+  it('allows read-only meta-harness status/watch/help and project-manager run', () => {
+    for (const cmd of [
+      'total-recall meta-harness status --json',
+      'total-recall meta-harness watch mx1234 --json',
+      'total-recall meta-harness quota --json',
+      'total-recall meta-harness orchestrate --help',
+      'total-recall meta-harness route "check" --json',
+      'total-recall project-manager run --repo total-recall --project X --objective "fix" --execute',
+    ]) {
+      expect(directMetaharnessDenial(cmd), cmd).toBeNull();
+    }
   });
 });

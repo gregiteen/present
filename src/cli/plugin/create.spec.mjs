@@ -59,6 +59,56 @@ Instructions here.
     if (fs.existsSync(tmpSkillDir)) fs.rmSync(tmpSkillDir, { recursive: true, force: true });
   });
 
+  it.each([
+    ['missing tier', ['--tier']],
+    ['blank tier', ['--tier', '  ']],
+    ['duplicate tier', ['--tier', 'commercial', '--tier', 'open']],
+    ['missing archetype', ['--archetype']],
+    ['inherited key', ['--archetype', 'constructor']],
+    ['duplicate archetype', ['--archetype', 'commercial-managed', '--archetype', 'brick-only']],
+    ['conflicting tier', ['--archetype', 'bundled-core', '--tier', 'commercial']],
+  ])('rejects invalid creation mode before writing anything: %s', async (_, options) => {
+    const repo = path.join(tmpParent, 'invalid-mode');
+    await expect(createPlugin(['mode-check', '--no-install', '--repo-dir', repo, ...options]))
+      .rejects.toThrow(/--tier|--archetype/);
+    expect(fs.existsSync(repo)).toBe(false);
+  });
+
+  it('round-trips free-form display names in a generated capability', async () => {
+    const repo = path.join(tmpParent, 'display-owner');
+    const name = 'Reporting */ archive';
+    await createPlugin(['display-owner', '--repo-dir', repo, '--no-install', '--archetype', 'capability-app', '--name', name]);
+    const mod = await import(pathToFileURL(path.join(repo, 'capability/index.mjs')).href);
+    expect(mod.describeCapability().name).toBe(name);
+  });
+
+  it.each(['capability-app', 'service-connector', 'import-bridge', 'bundled-core'])(
+    'creates the expected distribution and capability for %s', async (archetype) => {
+      const repo = path.join(tmpParent, 'arch-owner');
+      await createPlugin(['arch-owner', '--repo-dir', repo, '--no-install', '--archetype', archetype]);
+      const manifest = JSON.parse(fs.readFileSync(path.join(repo, 'plugin.json'), 'utf8'));
+      expect(manifest.distribution).toEqual({ tier: archetype === 'bundled-core' ? 'core' : 'community', license: 'open' });
+      expect(Boolean(manifest.capability)).toBe(['capability-app', 'service-connector'].includes(archetype));
+    },
+  );
+
+  it('preserves an existing project when creation is refused', async () => {
+    const marker = path.join(tmpProject, 'keep.md');
+    fs.writeFileSync(marker, 'untouched');
+    const exit = vi.spyOn(process, 'exit').mockImplementation(code => { throw new Error('exit ' + code); });
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await expect(createPlugin(['existing-project', '--repo-dir', tmpProject, '--no-install']))
+        .rejects.toThrow('exit 1');
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('not empty'));
+      expect(fs.readdirSync(tmpProject)).toEqual(['keep.md']);
+      expect(fs.readFileSync(marker, 'utf8')).toBe('untouched');
+    } finally {
+      exit.mockRestore();
+      error.mockRestore();
+    }
+  });
+
   it('resolves the repository root without escaping the home directory', () => {
     const home = path.join(tmpParent, 'home');
     const root = path.join(home, 'github');
@@ -371,6 +421,93 @@ esac
       await expect(createPlugin(['daily-review', '--with-task', '--task-command', 'refresh'])).rejects.toThrow('--task-schedule');
     } finally { cwdSpy.mockRestore(); }
     expect(fs.existsSync(path.join(tmpProject, '.agent', 'skills', 'total-recall', 'plugins', 'daily-review'))).toBe(false);
+  });
+
+  it('scaffolds commercial-managed archetype with UNLICENSED, closed distribution, multi-harness gitignore, and capability brick while blocking --public', async () => {
+    const repo = path.join(tmpParent, 'commercial-owner');
+    const provision = vi.fn(async () => []);
+    const install = vi.fn(async () => {});
+
+    await expect(
+      createPlugin(['commercial-owner', '--repo-dir', repo, '--archetype', 'commercial-managed', '--github', '--public', '--no-install'], { provision, install })
+    ).rejects.toThrow(/cannot use --public/);
+    expect(fs.existsSync(repo)).toBe(false);
+
+    await createPlugin(['commercial-owner', '--repo-dir', repo, '--archetype', 'commercial-managed', '--no-install', '--managed-lifecycle'], { provision, install });
+
+    const manifest = JSON.parse(fs.readFileSync(path.join(repo, 'plugin.json'), 'utf8'));
+    expect(manifest.license).toBe('UNLICENSED');
+    expect(manifest.distribution).toEqual({ tier: 'official', license: 'closed' });
+    const pkg = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8'));
+    expect(pkg.license).toBe('UNLICENSED');
+    expect(pkg.private).toBe(true);
+    expect(fs.readFileSync(path.join(repo, 'LICENSE'), 'utf8')).toContain('UNLICENSED');
+    const gitignore = fs.readFileSync(path.join(repo, '.gitignore'), 'utf8');
+    expect(gitignore).toContain('.claude/');
+    expect(gitignore).toContain('.cursor/');
+    expect(gitignore).toContain('.ssss-locks/');
+    expect(fs.existsSync(path.join(repo, 'capability', 'index.mjs'))).toBe(true);
+    expect(fs.existsSync(path.join(repo, 'BRICK.md'))).toBe(true);
+    expect(fs.existsSync(path.join(repo, 'test', 'capability.test.mjs'))).toBe(true);
+
+    const mod = await import(pathToFileURL(path.join(repo, 'capability', 'index.mjs')).href);
+    expect(mod.describeCapability().id).toBe('commercial-owner');
+  });
+
+  it('scaffolds brick-only archetype with brick: true and host-free capability brick', async () => {
+    const repo = path.join(tmpParent, 'brick-owner');
+    const provision = vi.fn(async () => []);
+    const install = vi.fn(async () => {});
+    await createPlugin(['brick-owner', '--repo-dir', repo, '--archetype', 'brick-only', '--no-install', '--managed-lifecycle'], { provision, install });
+
+    const manifest = JSON.parse(fs.readFileSync(path.join(repo, 'plugin.json'), 'utf8'));
+    expect(manifest.brick).toBe(true);
+    expect(manifest.license).toBe('MIT');
+    expect(manifest.distribution).toEqual({ tier: 'community', license: 'open' });
+    expect(fs.existsSync(path.join(repo, 'capability', 'index.mjs'))).toBe(true);
+    expect(fs.existsSync(path.join(repo, 'BRICK.md'))).toBe(true);
+  });
+
+  it('provisions a verified private GitHub origin via Auth token REST API without gh CLI', async () => {
+    const repo = path.join(tmpParent, 'api-owner');
+    const provision = vi.fn(async () => []);
+    const install = vi.fn(async () => {});
+    const calls = [];
+    const fetchImpl = async (url, init = {}) => {
+      calls.push({ url, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : null });
+      if (url === 'https://api.github.com/user') {
+        return { ok: true, status: 200, json: async () => ({ login: 'fixture-api-owner' }) };
+      }
+      if (url === 'https://api.github.com/user/repos' && init.method === 'POST') {
+        return { ok: true, status: 201, json: async () => ({ id: 999 }) };
+      }
+      if (url === 'https://api.github.com/repos/fixture-api-owner/tr-plugin-api-owner') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            full_name: 'fixture-api-owner/tr-plugin-api-owner',
+            private: true,
+            html_url: 'https://github.com/fixture-api-owner/tr-plugin-api-owner',
+          }),
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    await createPlugin(
+      ['api-owner', '--repo-dir', repo, '--github', '--no-install', '--managed-lifecycle'],
+      { provision, install, githubToken: 'ghp_fixture_token', fetchImpl }
+    );
+
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      'GET https://api.github.com/user',
+      'POST https://api.github.com/user/repos',
+      'GET https://api.github.com/repos/fixture-api-owner/tr-plugin-api-owner',
+    ]);
+    expect(calls[1].body.private).toBe(true);
+    const origin = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd: repo, encoding: 'utf8' }).stdout.trim();
+    expect(origin).toBe('https://github.com/fixture-api-owner/tr-plugin-api-owner.git');
   });
 });
 

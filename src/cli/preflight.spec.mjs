@@ -1489,6 +1489,21 @@ describe('Antigravity non-truncating paged tr-preflight delivery (real process)'
       expect(subWrite.status).toBe(2);
       expect(JSON.parse(subWrite.stdout.trim()).decision).toBe('deny');
 
+      // PR-LAUNCH-01: direct Metaharness submission is denied through the real gate process,
+      // while read-only status/help and Project Manager commands stay open.
+      const directDispatch = spawnSync(process.execPath, [BIN, 'preflight', 'gate'], {
+        cwd: checkout, env, input: JSON.stringify({ tool: 'shell', command: 'present meta-harness dispatch --stdin', cwd: checkout, conversationId: session }), encoding: 'utf8',
+      });
+      expect(directDispatch.status).toBe(2);
+      expect(JSON.parse(directDispatch.stdout.trim())).toMatchObject({ decision: 'deny', rule: 'metaharness:project-manager-only' });
+      for (const allowedCmd of ['total-recall meta-harness status', 'total-recall meta-harness dispatch --help', 'total-recall project-manager plan']) {
+        const res = spawnSync(process.execPath, [BIN, 'preflight', 'gate'], {
+          cwd: checkout, env, input: JSON.stringify({ tool: 'shell', command: allowedCmd, cwd: checkout, conversationId: session }), encoding: 'utf8',
+        });
+        expect(res.status, `${allowedCmd}: ${res.stderr}`).toBe(0);
+        expect(JSON.parse(res.stdout.trim()).decision, allowedCmd).toBe('allow');
+      }
+
       // Exercise the real PreInvocation entrypoint with isolated operational evidence.
       const alertsDir = path.join(agent, 'skills', 'total-recall', 'alerts');
       fs.mkdirSync(alertsDir, { recursive: true });

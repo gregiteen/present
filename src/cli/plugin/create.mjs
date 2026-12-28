@@ -105,12 +105,51 @@ export function resolvePluginRepositoryDir(id, {
   return path.join(root, `tr-plugin-${id}`);
 }
 
+const VALID_TIERS = new Set(['core', 'open', 'commercial']);
+const ARCHETYPE_DEFAULTS = {
+  'capability-app': { defaultTier: 'open', forcedTier: null, allowPublic: true, capability: true, withUi: true, brickOnly: false },
+  'service-connector': { defaultTier: 'open', forcedTier: null, allowPublic: true, capability: true, withUi: true, brickOnly: false },
+  'commercial-managed': { defaultTier: 'commercial', forcedTier: 'commercial', allowPublic: false, capability: true, withUi: true, brickOnly: false },
+  'bundled-core': { defaultTier: 'core', forcedTier: 'core', allowPublic: true, capability: false, withUi: true, brickOnly: false },
+  'brick-only': { defaultTier: 'open', forcedTier: null, allowPublic: true, capability: true, withUi: false, brickOnly: true },
+  'import-bridge': { defaultTier: 'open', forcedTier: null, allowPublic: true, capability: false, withUi: true, brickOnly: false },
+};
+
+const MULTI_HARNESS_GITIGNORE = [
+  'node_modules/',
+  '.env*',
+  '.agent/skills/total-recall/',
+  '.agents/',
+  '.aider*',
+  '.claude/',
+  '.cline/',
+  '.clinerules/',
+  '.cursor/',
+  '.cursorrules',
+  '.devin/',
+  '.dsh/',
+  '.goosehints',
+  '.grok/',
+  '.hermes/',
+  '.muse/',
+  '.openhands/',
+  '.ssss-locks/',
+  'AGENTS.md',
+  'CLAUDE.md',
+  'INSTRUCTIONS.md',
+  '.clauderules',
+  'dist/',
+  'reports/',
+  '.DS_Store',
+  '',
+].join('\n');
+
 /** Validate managed creation intent before filesystem, account or network work. */
 export function validateManagedCreateArgs(args) {
   const flags = new Set(['--global', '-g', '--with-cli', '--with-generator', '--with-ui',
     '--with-task', '--with-skill', '--capability', '--github', '--public', '--no-install', '--managed-lifecycle']);
   const valued = new Set(['--api-key', '--repo-dir', '--name', '--description', '--use-case',
-    '--category', '--from-skill', '--task-command', '--task-schedule', '--task-intent']);
+    '--category', '--from-skill', '--task-command', '--task-schedule', '--task-intent', '--tier', '--archetype']);
   const repeatable = new Set(['--api-key', '--use-case']);
   const seen = new Set();
   let positional = 0;
@@ -131,7 +170,12 @@ export function validateManagedCreateArgs(args) {
   }
 }
 
-export async function createPlugin(args = [], { provision = provisionPluginRepository, install = installPlugin } = {}) {
+export async function createPlugin(args = [], {
+  provision = provisionPluginRepository,
+  install = installPlugin,
+  fetchImpl = globalThis.fetch,
+  githubToken,
+} = {}) {
   // Every plugin is installed in the shared folder; --global is accepted and changes nothing.
   // A plugin always has a typed, discoverable CLI, including a truthful scaffold status.
   let withCli = true;
@@ -139,12 +183,14 @@ export async function createPlugin(args = [], { provision = provisionPluginRepos
   if (managed) validateManagedCreateArgs(args);
   const withGenerator = args.includes("--with-generator");
   // The owner authors the native Home after defining the plugin's workflows.
-  const asksForUi = args.includes("--with-ui");
+  let asksForUi = args.includes("--with-ui");
   const withTask = args.includes("--with-task");
   const createGithub = args.includes("--github");
   const publicRepo = args.includes("--public");
   const skipInstall = args.includes("--no-install");
   let repoDirArg = null;
+  let tierArg = null;
+  let archetypeArg = null;
 
   let name = null;
   let description = null;
@@ -164,6 +210,15 @@ export async function createPlugin(args = [], { provision = provisionPluginRepos
     }
     if (arg === "--api-key" && args[i + 1]) { apiKeys.push(args[++i]); continue; }
     if (arg === "--repo-dir" && args[i + 1]) { repoDirArg = args[++i]; continue; }
+    if (arg === '--tier' || arg === '--archetype') {
+      const previous = arg === '--tier' ? tierArg : archetypeArg;
+      if (previous !== null) throw new Error('Duplicate creation option: ' + arg);
+      const value = args[++i]?.trim();
+      if (!value || value.startsWith('-')) throw new Error('Missing or invalid value for ' + arg);
+      if (arg === '--tier') tierArg = value.toLowerCase();
+      else archetypeArg = value;
+      continue;
+    }
     if (arg === "--name" && args[i + 1]) {
       name = args[i + 1];
       i++;
@@ -261,9 +316,33 @@ export async function createPlugin(args = [], { provision = provisionPluginRepos
     throw new Error('--task-* options require --with-task');
   }
 
+  if (tierArg && !VALID_TIERS.has(tierArg)) {
+    throw new Error(`Invalid --tier "${tierArg}". Expected one of: core, open, commercial`);
+  }
+  const archDef = Object.hasOwn(ARCHETYPE_DEFAULTS, archetypeArg) ? ARCHETYPE_DEFAULTS[archetypeArg] : null;
+  if (archetypeArg && !archDef) {
+    throw new Error(`Invalid --archetype "${archetypeArg}". Expected one of: ${Object.keys(ARCHETYPE_DEFAULTS).join(', ')}`);
+  }
+  if (archDef?.forcedTier && tierArg && tierArg !== archDef.forcedTier) {
+    throw new Error(`--archetype ${archetypeArg} requires --tier ${archDef.forcedTier}`);
+  }
+  const effectiveTier = tierArg || archDef?.forcedTier || archDef?.defaultTier || 'open';
+  const isCommercial = effectiveTier === 'commercial';
+  if (publicRepo && (isCommercial || (archDef && !archDef.allowPublic))) {
+    throw new Error('Commercial plugins cannot use --public; commercial repositories must remain private');
+  }
+  if (archDef?.withUi) asksForUi = true;
+
   if (publicRepo && !createGithub) throw new Error('--public requires --github');
-  const owner = createGithub ? githubOwner() : null;
-  if (createGithub && !owner) throw new Error('GitHub CLI identity unavailable; no scaffold created');
+  const resolvedGithubToken = createGithub
+    ? (githubToken !== undefined ? githubToken : readAuthGithubToken())
+    : null;
+  const owner = createGithub
+    ? (resolvedGithubToken
+        ? await githubOwnerViaApi(resolvedGithubToken, fetchImpl)
+        : githubOwner())
+    : null;
+  if (createGithub && !owner) throw new Error('GitHub CLI identity unavailable (and no Auth github_token found); no scaffold created');
 
   // Every plugin is its own repository (tr-plugin-<id>). The repo root IS the
   // plugin directory (plugin.json at the root); the project/global install is
@@ -294,13 +373,23 @@ export async function createPlugin(args = [], { provision = provisionPluginRepos
   const pluginDesc = description || skillFrontmatter.description || `${pluginName} extension for Total Recall`;
   try {
 
+  const licenseId = isCommercial ? "UNLICENSED" : "MIT";
   const manifest = {
     $schema: "https://github.com/gregiteen/total-recall/blob/main/metadata.plugin.schema.json",
     id,
     name: pluginName,
     version: "0.1.0",
     description: pluginDesc,
-    license: "MIT",
+    license: licenseId,
+    ...(tierArg || archetypeArg
+      ? {
+          distribution: {
+            tier: isCommercial ? "official" : (effectiveTier === "core" ? "core" : "community"),
+            license: isCommercial ? "closed" : "open",
+          },
+        }
+      : {}),
+    ...(archDef?.brickOnly ? { brick: true } : {}),
     auth: { plugin: "auth", methods: ["passkey", "google-oauth2"], session_verification: true },
     // An unfinished scaffold can install while the owner writes its Home.
     scaffold: true,
@@ -328,7 +417,7 @@ export async function createPlugin(args = [], { provision = provisionPluginRepos
   }
 
   const withSkill = !args.includes("--no-skill");
-  const isCapability = args.includes("--capability") || Boolean(fromSkillPath);
+  const isCapability = args.includes("--capability") || Boolean(fromSkillPath) || Boolean(archDef?.capability);
 
   if (withCli || isCapability || withTask) {
     manifest.cli = {
@@ -406,11 +495,19 @@ export default run;
   }
 
   if (isCapability) {
+    manifest.capability = {
+      entry: "capability/index.mjs",
+      exports: ["describeCapability", "createClient"],
+    };
     manifest.deploy = {
       targets: ["ssss-app", "nextjs", "react", "flask"],
       required_ssss_version: ">=0.9.3",
       access_grants: ["ssss:vault:read", "ssss:vault:write", "ssss:events:append"]
     };
+    const capDir = path.join(pluginDir, "capability");
+    fs.mkdirSync(capDir, { recursive: true });
+    fs.writeFileSync(path.join(capDir, "index.mjs"), capabilityBrickTemplate(id, pluginName, pluginDesc), "utf8");
+    fs.writeFileSync(path.join(pluginDir, "BRICK.md"), brickDocTemplate(id, pluginName, pluginDesc), "utf8");
   }
 
   if (fromSkillPath && skillSourceDir) {
@@ -580,14 +677,14 @@ export default generateContext;
     devDependencies: {
       'total-recall-brain': core.version
     },
-    license: 'MIT'
+    license: licenseId
   }, null, 2) + '\n', 'utf8');
   if (layout) {
     fs.writeFileSync(path.join(pluginDir, 'pnpm-workspace.yaml'), layout.workspace);
     fs.appendFileSync(path.join(pluginDir, 'README.md'), '\n## Dependencies\n\nUse the declared pnpm version and `pnpm install` to create the initial lockfile. Commit the lockfile; subsequent installations use `pnpm install --frozen-lockfile`. Review any native build approvals before enabling scripts. The shared store is configured locally, never in this repository.\n');
   }
-  fs.writeFileSync(path.join(pluginDir, '.gitignore'), 'node_modules/\n.env*\n.agent/skills/total-recall/\ndist/\nreports/\n.DS_Store\nINSTRUCTIONS.md\nAGENTS.md\n', 'utf8');
-  fs.writeFileSync(path.join(pluginDir, 'LICENSE'), mitLicense(holder), 'utf8');
+  fs.writeFileSync(path.join(pluginDir, '.gitignore'), MULTI_HARNESS_GITIGNORE, 'utf8');
+  fs.writeFileSync(path.join(pluginDir, 'LICENSE'), isCommercial ? proprietaryLicense(holder) : mitLicense(holder), 'utf8');
 
   fs.mkdirSync(path.join(pluginDir, 'test'), { recursive: true });
   fs.writeFileSync(path.join(pluginDir, 'test', 'manifest.test.mjs'), `import test from 'node:test';
@@ -602,7 +699,7 @@ const manifest = JSON.parse(fs.readFileSync(path.join(root, 'plugin.json'), 'utf
 test('manifest identifies the plugin', () => {
   assert.equal(manifest.id, ${JSON.stringify(id)});
   assert.match(manifest.version, /^\\d+\\.\\d+\\.\\d+/);
-  assert.equal(manifest.license, 'MIT');
+  assert.equal(manifest.license, ${JSON.stringify(licenseId)});
 });
 
 test('every file the manifest references exists', () => {
@@ -610,6 +707,9 @@ test('every file the manifest references exists', () => {
   for (const ref of refs) assert.ok(fs.existsSync(path.join(root, ref)), \`missing \${ref}\`);
 });
 `, 'utf8');
+  if (isCapability) {
+    fs.writeFileSync(path.join(pluginDir, 'test', 'capability.test.mjs'), capabilityTestTemplate(id), 'utf8');
+  }
 
   const initialized = spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: pluginDir, encoding: 'utf8' });
   if (initialized.error || initialized.status !== 0) throw new Error('Local Git initialization failed');
@@ -638,25 +738,43 @@ test('every file the manifest references exists', () => {
   // ── Optional GitHub repository (private unless --public) ────────────────
   let githubUrl = null;
   if (createGithub) {
-    const target = `${owner}/tr-plugin-${id}`;
-    const out = spawnSync('gh', ['repo', 'create', target, publicRepo ? '--public' : '--private', '--description', pluginDesc], { encoding: 'utf8', timeout: 30000 });
-    if (out.error || out.status !== 0) {
-      console.error('GitHub repository creation failed. Local scaffold retained; no origin configured.');
-      process.exitCode = 1;
+    const repoName = `tr-plugin-${id}`;
+    const target = `${owner}/${repoName}`;
+    const url = `https://github.com/${target}`;
+    let verified = false;
+    if (resolvedGithubToken) {
+      verified = await createAndVerifyGithubRepoViaApi({
+        token: resolvedGithubToken,
+        owner,
+        repoName,
+        isPrivate: !publicRepo,
+        description: pluginDesc,
+        fetchImpl,
+      });
     } else {
-      const readback = spawnSync('gh', ['repo', 'view', target, '--json', 'nameWithOwner,isPrivate,url'], { encoding: 'utf8', timeout: 15000 });
-      let repo;
-      try { if (readback.status === 0) repo = JSON.parse(readback.stdout); } catch { /* fail closed */ }
-      const url = `https://github.com/${target}`;
-      if (repo?.nameWithOwner?.toLowerCase() !== target.toLowerCase() || repo?.isPrivate !== !publicRepo || repo?.url?.toLowerCase() !== url.toLowerCase()) {
-        console.error('GitHub repository identity or visibility not verified. Local scaffold retained; no origin configured.');
+      const out = spawnSync('gh', ['repo', 'create', target, publicRepo ? '--public' : '--private', '--description', pluginDesc], { encoding: 'utf8', timeout: 30000 });
+      if (out.error || out.status !== 0) {
+        console.error('GitHub repository creation failed. Local scaffold retained; no origin configured.');
         process.exitCode = 1;
       } else {
-        const remote = spawnSync('git', ['remote', 'add', 'origin', `${url}.git`], { cwd: pluginDir, encoding: 'utf8' });
-        if (remote.error || remote.status !== 0 || gitOutput(['remote', 'get-url', 'origin'], pluginDir) !== `${url}.git`) {
-          console.error('GitHub repository exists but origin setup was not verified. Local scaffold retained.');
+        const readback = spawnSync('gh', ['repo', 'view', target, '--json', 'nameWithOwner,isPrivate,url'], { encoding: 'utf8', timeout: 15000 });
+        let repo;
+        try { if (readback.status === 0) repo = JSON.parse(readback.stdout); } catch { /* fail closed */ }
+        if (repo?.nameWithOwner?.toLowerCase() !== target.toLowerCase() || repo?.isPrivate !== !publicRepo || repo?.url?.toLowerCase() !== url.toLowerCase()) {
+          console.error('GitHub repository identity or visibility not verified. Local scaffold retained; no origin configured.');
           process.exitCode = 1;
-        } else githubUrl = url;
+        } else {
+          verified = true;
+        }
+      }
+    }
+    if (verified) {
+      const remote = spawnSync('git', ['remote', 'add', 'origin', `${url}.git`], { cwd: pluginDir, encoding: 'utf8' });
+      if (remote.error || remote.status !== 0 || gitOutput(['remote', 'get-url', 'origin'], pluginDir) !== `${url}.git`) {
+        console.error('GitHub repository exists but origin setup was not verified. Local scaffold retained.');
+        process.exitCode = 1;
+      } else {
+        githubUrl = url;
       }
     }
   }
@@ -715,10 +833,181 @@ function gitOutput(gitArgs, cwd) {
   return out.status === 0 ? (out.stdout || '').trim() : '';
 }
 
+function readAuthGithubToken() {
+  if (process.env._TR_TEST_AGENT_DIR) return null;
+  const bin = process.env.TOTAL_RECALL_BIN || 'total-recall';
+  const script = bin.endsWith('.mjs');
+  const out = spawnSync(script ? process.execPath : bin, [...(script ? [bin] : []), 'auth', 'secret', 'get', 'github_token', '--json'], {
+    encoding: 'utf8',
+    timeout: 15000,
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  if (out.error || out.status !== 0) return null;
+  try {
+    const parsed = JSON.parse((out.stdout || '').trim());
+    const token = parsed?.found === true && typeof parsed.value === 'string' ? parsed.value.trim() : '';
+    return token && !/[\r\n\0]/.test(token) ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+async function githubOwnerViaApi(token, fetchImpl) {
+  if (!token || typeof fetchImpl !== 'function') return '';
+  try {
+    const res = await fetchImpl('https://api.github.com/user', {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'Total-Recall-Core',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+      redirect: 'error',
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) return '';
+    const data = await res.json();
+    const login = typeof data?.login === 'string' ? data.login.trim() : '';
+    return /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login) ? login : '';
+  } catch {
+    return '';
+  }
+}
+
+async function createAndVerifyGithubRepoViaApi({ token, owner, repoName, isPrivate, description, fetchImpl }) {
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/vnd.github+json',
+    'Content-Type': 'application/json',
+    'User-Agent': 'Total-Recall-Core',
+    'X-GitHub-Api-Version': '2022-11-28',
+  };
+  try {
+    const createRes = await fetchImpl('https://api.github.com/user/repos', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: repoName, private: isPrivate, description }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(30000),
+    });
+    if (!createRes.ok) {
+      console.error(`GitHub repository creation failed (HTTP ${createRes.status}). Local scaffold retained; no origin configured.`);
+      process.exitCode = 1;
+      return false;
+    }
+    const readRes = await fetchImpl(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repoName)}`, {
+      method: 'GET',
+      headers,
+      redirect: 'error',
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!readRes.ok) {
+      console.error('GitHub repository readback failed. Local scaffold retained; no origin configured.');
+      process.exitCode = 1;
+      return false;
+    }
+    const repo = await readRes.json();
+    const target = `${owner}/${repoName}`;
+    const url = `https://github.com/${target}`;
+    if (
+      repo?.full_name?.toLowerCase() !== target.toLowerCase() ||
+      Boolean(repo?.private) !== Boolean(isPrivate) ||
+      repo?.html_url?.toLowerCase() !== url.toLowerCase()
+    ) {
+      console.error('GitHub repository identity or visibility not verified. Local scaffold retained; no origin configured.');
+      process.exitCode = 1;
+      return false;
+    }
+    return true;
+  } catch {
+    console.error('GitHub repository creation failed. Local scaffold retained; no origin configured.');
+    process.exitCode = 1;
+    return false;
+  }
+}
+
 function githubOwner() {
   const out = spawnSync('gh', ['api', 'user', '--jq', '.login'], { encoding: 'utf8', timeout: 15000 });
   const login = (out.stdout || '').trim();
   return out.status === 0 && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(login) ? login : '';
+}
+
+function capabilityBrickTemplate(id, pluginName, pluginDesc) {
+  return `/**
+ * Standalone capability for ${id}.
+ * Keep all pure domain and API logic here with explicit parameters and
+ * injectable fetchImpl — zero Total Recall imports, zero process.env reads.
+ */
+
+export function describeCapability() {
+  return {
+    id: ${JSON.stringify(id)},
+    name: ${JSON.stringify(pluginName)},
+    description: ${JSON.stringify(pluginDesc)},
+  };
+}
+
+export function createClient({ fetchImpl = globalThis.fetch } = {}) {
+  if (typeof fetchImpl !== 'function') {
+    throw new TypeError('fetchImpl must be a function');
+  }
+  return {
+    describe: describeCapability,
+    fetchImpl,
+  };
+}
+`;
+}
+
+function brickDocTemplate(id, pluginName, pluginDesc) {
+  return `# ${pluginName} Brick
+
+${pluginDesc}
+
+## Standalone Usage
+
+Copy or vendor \`capability/index.mjs\` into any ESM JavaScript or TypeScript application:
+
+\`\`\`js
+import { createClient, describeCapability } from './capability/index.mjs';
+
+const info = describeCapability();
+const client = createClient({ fetchImpl: globalThis.fetch });
+\`\`\`
+
+## Contract
+
+- Explicit function parameters only (no implicit environment reads or host CLI dependencies).
+- Injectable \`fetchImpl\` for offline testing and custom HTTP transports.
+- Returns structured plain data and throws explicit errors on failure.
+`;
+}
+
+function capabilityTestTemplate(id) {
+  return `import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createClient, describeCapability } from '../capability/index.mjs';
+
+test('capability brick runs host-free without Total Recall', () => {
+  const info = describeCapability();
+  assert.equal(info.id, ${JSON.stringify(id)});
+  const client = createClient({ fetchImpl: async () => ({ ok: true }) });
+  assert.equal(client.describe().id, ${JSON.stringify(id)});
+  assert.throws(() => createClient({ fetchImpl: null }), /fetchImpl/);
+});
+`;
+}
+
+function proprietaryLicense(holder) {
+  return `UNLICENSED — Proprietary Software
+
+Copyright (c) ${new Date().getFullYear()} ${holder}. All Rights Reserved.
+
+Unauthorized copying, distribution, modification, or public hosting of this
+software, via any medium, is strictly prohibited without prior written
+permission from the copyright holder.
+`;
 }
 
 function mitLicense(holder) {

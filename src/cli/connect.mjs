@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -217,9 +218,9 @@ export const CLIENTS = {
     label: 'Obsidian',
     mode: 'vault',
     enforcement: 'advisory',
-    enforcementReason: 'Direct vault projection; no agent execution harness',
-    // Symlinks memory-vault into the Obsidian vault as "Total Recall/"
-    folderName: 'Total Recall'
+    enforcementReason: 'Staged structural SSSS projection with SHA-256 baseline manifest and Obsidian .base views',
+    // Projects structural SSSS memory-vault nodes into the Obsidian vault as "Present/"
+    folderName: 'Present'
   },
   dot: {
     label: 'Dot',
@@ -511,6 +512,88 @@ function detectObsidianVault() {
   return null;
 }
 
+const NON_STRUCTURAL_SSSS_TYPES = new Set([
+  'thread',
+  'conversation',
+  'run',
+  'task',
+  'conflict',
+  'resource',
+]);
+
+function isStructuralSsssMarkdown(rawText) {
+  const match = String(rawText || '').match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!match) return false;
+  const frontmatter = match[1];
+  const portabilityMatch = frontmatter.match(/^\s*x_portability\s*:\s*['"]?([a-z0-9_-]+)['"]?\s*$/m);
+  if (portabilityMatch && portabilityMatch[1] !== 'structural') {
+    return false;
+  }
+  const typeMatch = frontmatter.match(/^\s*type\s*:\s*['"]?([a-z0-9_:-]+)['"]?\s*$/m);
+  if (!typeMatch) return false;
+  const bareType = typeMatch[1].includes(':') ? typeMatch[1].split(':').pop() : typeMatch[1];
+  if (NON_STRUCTURAL_SSSS_TYPES.has(bareType)) return false;
+  return true;
+}
+
+function buildObsidianBaseViews(folderName) {
+  const safeFolder = String(folderName || 'Present').replace(/"/g, '\\"');
+  const memoriesBase = [
+    'filters:',
+    '  and:',
+    `    - file.inFolder("${safeFolder}")`,
+    '    - \'note["type"] == "memory"\'',
+    'properties:',
+    '  title:',
+    '    displayName: Title',
+    '  category:',
+    '    displayName: Category',
+    '  modality:',
+    '    displayName: Modality',
+    '  importance:',
+    '    displayName: Importance',
+    '  confidence:',
+    '    displayName: Confidence',
+    '  status:',
+    '    displayName: Status',
+    'views:',
+    '  - type: table',
+    '    name: Structural SSSS Memories',
+    '    order:',
+    '      - file.name',
+    '      - category',
+    '      - modality',
+    '      - importance',
+    '      - status',
+    ''
+  ].join('\n');
+
+  const rulesBase = [
+    'filters:',
+    '  and:',
+    `    - file.inFolder("${safeFolder}")`,
+    '    - or:',
+    '        - \'note["category"] == "invariants"\'',
+    '        - \'note["category"] == "preferences"\'',
+    '        - \'note["category"] == "anti-patterns"\'',
+    '        - \'note["type"] == "rule"\'',
+    'views:',
+    '  - type: table',
+    '    name: Active Governance & Rules',
+    '    order:',
+    '      - file.name',
+    '      - category',
+    '      - modality',
+    '      - priority',
+    ''
+  ].join('\n');
+
+  return {
+    'Memories.base': memoriesBase,
+    'Rules.base': rulesBase,
+  };
+}
+
 function writeVaultProjection(agentDir, preset, opts) {
   const vaultPath = opts.vault || detectObsidianVault();
   if (!vaultPath) {
@@ -541,32 +624,85 @@ function writeVaultProjection(agentDir, preset, opts) {
       .join(' ');
   }
 
-  const linkPath = path.join(vaultPath, folderName);
-  if (pathExists(linkPath)) {
-    if (!opts.force) return { targetPath: linkPath, vaultPath, action: 'exists', folderName };
-    try {
-      fs.unlinkSync(linkPath);
-    } catch {
-      fs.rmSync(linkPath, { force: true, recursive: true });
+  const targetDir = path.join(vaultPath, folderName);
+  const existed = pathExists(targetDir);
+  if (existed) {
+    if (!opts.force) return { targetPath: targetDir, vaultPath, action: 'exists', folderName, projectedCount: 0, excludedCount: 0 };
+    const stat = fs.lstatSync(targetDir);
+    if (stat.isSymbolicLink()) {
+      fs.unlinkSync(targetDir);
+    } else {
+      fs.rmSync(targetDir, { recursive: true, force: true });
     }
   }
-  fs.symlinkSync(memoryVault, linkPath);
 
-  // Install Dataview query dashboard files into memory-vault/queries/
-  // These are TR-native markdown files; Dataview renders them in Obsidian.
-  const queriesTemplateDir = path.join(TEMPLATES_DIR, 'obsidian-queries');
-  const queriesDestDir = path.join(memoryVault, 'queries');
-  if (fs.existsSync(queriesTemplateDir)) {
-    fs.mkdirSync(queriesDestDir, { recursive: true });
-    for (const file of fs.readdirSync(queriesTemplateDir)) {
-      const dest = path.join(queriesDestDir, file);
-      if (!fs.existsSync(dest)) {
-        fs.copyFileSync(path.join(queriesTemplateDir, file), dest);
+  fs.mkdirSync(targetDir, { recursive: true });
+
+  const manifestFiles = {};
+  let projectedCount = 0;
+  let excludedCount = 0;
+
+  function projectTree(srcDir, relPrefix = '') {
+    for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+      if (entry.name.startsWith('.')) continue;
+      const srcPath = path.join(srcDir, entry.name);
+      const relPath = relPrefix ? path.posix.join(relPrefix, entry.name) : entry.name;
+      const lstat = fs.lstatSync(srcPath);
+      if (lstat.isSymbolicLink()) continue;
+      if (lstat.isDirectory()) {
+        if (entry.name === 'queries') continue;
+        projectTree(srcPath, relPath);
+      } else if (lstat.isFile() && entry.name.endsWith('.md')) {
+        const raw = fs.readFileSync(srcPath, 'utf8');
+        if (!isStructuralSsssMarkdown(raw)) {
+          excludedCount += 1;
+          continue;
+        }
+        const destPath = path.join(targetDir, ...relPath.split('/'));
+        fs.mkdirSync(path.dirname(destPath), { recursive: true });
+        fs.writeFileSync(destPath, raw, 'utf8');
+        const digest = 'sha256:' + crypto.createHash('sha256').update(raw, 'utf8').digest('hex');
+        manifestFiles[relPath] = {
+          sha256: digest,
+          bytes: Buffer.byteLength(raw, 'utf8'),
+        };
+        projectedCount += 1;
       }
     }
   }
 
-  return { targetPath: linkPath, vaultPath, action: 'symlinked', folderName };
+  projectTree(memoryVault);
+
+  // Emit declarative Obsidian Bases (.base) YAML views inside the staged projection
+  // (never writing unvalidated templates into canonical memory-vault/).
+  const viewsDir = path.join(targetDir, 'views');
+  fs.mkdirSync(viewsDir, { recursive: true });
+  const baseViews = buildObsidianBaseViews(folderName);
+  for (const [fileName, yamlBody] of Object.entries(baseViews)) {
+    fs.writeFileSync(path.join(viewsDir, fileName), yamlBody, 'utf8');
+  }
+
+  const manifestPath = path.join(targetDir, '.present-projection.json');
+  fs.writeFileSync(manifestPath, JSON.stringify({
+    schema: 1,
+    ssssSpecVersion: '0.9',
+    portabilityProfile: 'structural',
+    folderName,
+    projectedAt: new Date().toISOString(),
+    projectedCount,
+    excludedCount,
+    files: manifestFiles,
+  }, null, 2) + '\n', 'utf8');
+
+  return {
+    targetPath: targetDir,
+    vaultPath,
+    action: existed ? 'projected' : 'created',
+    folderName,
+    projectedCount,
+    excludedCount,
+    manifestPath,
+  };
 }
 
 function printApiSnippet(client, details) {
@@ -959,14 +1095,12 @@ export default async function connect(args) {
     result.projection = writeVaultProjection(agentDir, preset, opts);
     const folderName = result.projection.folderName || preset.folderName;
     result.notes.push([
-      `  Vault linked: ${result.projection.vaultPath}/${folderName}/`,
-      `  → ${path.join(brainDir, 'memory-vault')}`,
+      `  SSSS structural projection: ${result.projection.vaultPath}/${folderName}/`,
+      `  Projected ${result.projection.projectedCount ?? 0} structural node(s) (${result.projection.excludedCount ?? 0} private/resource-bound excluded)`,
+      `  Views: ${folderName}/views/Memories.base, ${folderName}/views/Rules.base`,
       '',
-      `  Open Obsidian and look for the "${folderName}" folder.`,
-      '  All SSSS memory nodes are visible in Graph View, Search, and Backlinks.',
-      '',
-      '  To back up via Obsidian Sync or iCloud, enable sync in Obsidian — the',
-      `  symlinked folder will be included automatically.`
+      '  Canonical memory-vault remains isolated from direct third-party sync writes;',
+      '  baseline expected_before_hash digests are recorded in .present-projection.json.'
     ].join('\n'));
   }
 

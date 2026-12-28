@@ -1166,6 +1166,8 @@ function cliFirstDenial(command) {
     }
 
     if (tool === 'shell') {
+      const pmOnly = directMetaharnessDenial(call.command);
+      if (pmOnly) return pmOnly;
       // The rule "when MetaHarness is paused, work directly" is enforced here, not only delivered:
       // a paused Metaharness refuses the dispatch anyway, and the refusal must stop the call
       // before the agent burns a dispatch attempt and then waits on a job it never runs.
@@ -1203,5 +1205,43 @@ function cliFirstDenial(command) {
   } catch (err) {
     return whenGateFails(call, err);
   }
+}
+const DIRECT_METAHARNESS_VERBS = new Set(['orchestrate', 'dispatch', 'resume', 'fork', 'usage-retry']);
+const EXECUTE_METAHARNESS_VERBS = new Set(['route', 'coordinate']);
+
+/**
+ * Nothing may submit work directly to Metaharness — only Project Manager may invoke
+ * Metaharness and decide whether to dispatch or return direct execution to the agent.
+ */
+export function directMetaharnessDenial(command) {
+  if (!command || typeof command !== 'string') return null;
+  for (const { words } of shellCommands(command)) {
+    const unwrapped = unwrap(words);
+    if (!unwrapped.length) continue;
+    let args = null;
+    const base = path.basename(unwrapped[0]).toLowerCase();
+    if (base === 'total-recall' || base === 'present') {
+      args = unwrapped.slice(1);
+    } else if (base === 'npx' && unwrapped[1] && /^(?:total-recall|total-recall-brain|present)$/i.test(unwrapped[1])) {
+      args = unwrapped.slice(2);
+    } else if (/^(?:node|nodejs)$/.test(base) && unwrapped[1] && /total-recall\.mjs$/i.test(unwrapped[1])) {
+      args = unwrapped.slice(2);
+    }
+    if (!args || args.length < 2) continue;
+    const ns = String(args[0] || '').toLowerCase();
+    if (ns !== 'meta-harness' && ns !== 'cli-agents') continue;
+    if (args.includes('--help') || args.includes('-h')) continue;
+    const sub = String(args[1] || '').toLowerCase();
+    const isDirect = DIRECT_METAHARNESS_VERBS.has(sub) ||
+      (EXECUTE_METAHARNESS_VERBS.has(sub) && args.includes('--execute'));
+    if (isDirect) {
+      return deny(
+        'metaharness:project-manager-only',
+        `TR-PREFLIGHT gate: direct Metaharness submission (\`${ns} ${sub}\`) is forbidden. ONLY Project Manager may invoke Metaharness and decide whether to dispatch work or return direct execution to the agent. Submit work with \`total-recall project-manager run\`. Read-only inspection (\`status\`, \`watch\`, \`quota\`, \`active-sessions\`) stays open.`,
+        'total-recall project-manager run',
+      );
+    }
+  }
+  return null;
 }
 

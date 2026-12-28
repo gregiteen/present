@@ -451,3 +451,96 @@ describe('connect refuses an option it would otherwise ignore', () => {
     expect(fs.existsSync(path.join(tmpAgentDir, 'skills', 'total-recall', 'config', 'clients.json'))).toBe(false);
   });
 });
+
+describe('connect — Obsidian SSSS v0.9 structural projection', () => {
+  it('projects structural SSSS nodes with SHA-256 baseline digests and .base views, excluding tenant_private/resource_bound and never symlinking canonical memory-vault', async () => {
+    const obsidianVault = fs.mkdtempSync(path.join(os.tmpdir(), 'tr-obsidian-vault-'));
+    try {
+      const memoryVault = path.join(tmpAgentDir, 'skills', 'total-recall', 'memory-vault');
+      fs.mkdirSync(path.join(memoryVault, 'invariants'), { recursive: true });
+      fs.mkdirSync(path.join(memoryVault, 'facts'), { recursive: true });
+
+      const structuralDoc = [
+        '---',
+        'type: memory',
+        'slug: keep-ssss-clean',
+        'category: invariants',
+        'title: Keep SSSS Clean',
+        'description: All canonical mutations flow through envelopes.',
+        'timestamp: 2026-12-27T00:00:00Z',
+        'status: active',
+        'schema_version: 2',
+        '---',
+        '',
+        'Never bypass the SSSS Operation Contract.',
+        ''
+      ].join('\n');
+      const privateDoc = [
+        '---',
+        'type: memory',
+        'slug: private-customer-note',
+        'category: facts',
+        'title: Private Note',
+        'description: Operator private record.',
+        'timestamp: 2026-12-27T00:00:00Z',
+        'status: active',
+        'schema_version: 2',
+        'x_portability: tenant_private',
+        '---',
+        '',
+        'Customer private phone record.',
+        ''
+      ].join('\n');
+      const transcriptDoc = [
+        '---',
+        'type: conversation',
+        'title: Support Thread',
+        'description: Private transcript.',
+        'timestamp: 2026-12-27T00:00:00Z',
+        'thread_id: thread-123',
+        '---',
+        '',
+        'Transcript turn.',
+        ''
+      ].join('\n');
+
+      fs.writeFileSync(path.join(memoryVault, 'invariants', 'keep-ssss-clean.md'), structuralDoc, 'utf8');
+      fs.writeFileSync(path.join(memoryVault, 'facts', 'private-customer-note.md'), privateDoc, 'utf8');
+      fs.writeFileSync(path.join(memoryVault, 'facts', 'thread-123.md'), transcriptDoc, 'utf8');
+
+      const folderName = path.basename(tmpProject)
+        .split(/[-_]/)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(' ');
+      const legacyLink = path.join(obsidianVault, folderName);
+      fs.symlinkSync(memoryVault, legacyLink);
+
+      await runConnect(['obsidian', '--vault', obsidianVault, '--force']);
+
+      const stat = fs.lstatSync(legacyLink);
+      expect(stat.isSymbolicLink()).toBe(false);
+      expect(stat.isDirectory()).toBe(true);
+
+      // Canonical memory-vault is untouched (no Dataview queries/ written into canonical vault; private files intact)
+      expect(fs.existsSync(path.join(memoryVault, 'queries'))).toBe(false);
+      expect(fs.readFileSync(path.join(memoryVault, 'facts', 'private-customer-note.md'), 'utf8')).toBe(privateDoc);
+
+      // Structural node projected; tenant_private & conversation excluded
+      expect(fs.readFileSync(path.join(legacyLink, 'invariants', 'keep-ssss-clean.md'), 'utf8')).toBe(structuralDoc);
+      expect(fs.existsSync(path.join(legacyLink, 'facts', 'private-customer-note.md'))).toBe(false);
+      expect(fs.existsSync(path.join(legacyLink, 'facts', 'thread-123.md'))).toBe(false);
+
+      // Native Obsidian Bases (.base) views and SHA-256 baseline manifest emitted
+      expect(fs.existsSync(path.join(legacyLink, 'views', 'Memories.base'))).toBe(true);
+      expect(fs.existsSync(path.join(legacyLink, 'views', 'Rules.base'))).toBe(true);
+      const manifest = JSON.parse(fs.readFileSync(path.join(legacyLink, '.present-projection.json'), 'utf8'));
+      expect(manifest.ssssSpecVersion).toBe('0.9');
+      expect(manifest.portabilityProfile).toBe('structural');
+      expect(manifest.projectedCount).toBe(1);
+      expect(manifest.excludedCount).toBe(2);
+      expect(manifest.files['invariants/keep-ssss-clean.md'].sha256).toMatch(/^sha256:[a-f0-9]{64}$/);
+    } finally {
+      fs.rmSync(obsidianVault, { recursive: true, force: true });
+    }
+  });
+});
