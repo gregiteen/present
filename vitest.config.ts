@@ -67,42 +67,56 @@ const nativeEsmPluginPackages = [
     : []),
 ]
 
+const commonExclude = [
+  '**/node_modules/**',
+  '**/.agent/**',
+  '**/.agents/**',
+  '**/.claude/**',
+  '**/.cursor/**',
+  '**/.gemini/**',
+  '**/.codex/**',
+  '**/.hermes/**',
+  '**/knowledge-catalog/**',
+  'scratch/**',
+]
+
+const commonEnv = {
+  // The secrets store falls back to the host's Keychain entry and
+  // ~/.agent/tr.env when TR_SECRETS_PASSWORD is unset. Specs that clear the
+  // variable to test the no-password path must not find the machine's real
+  // password, so both fallbacks are off for the suite; the specs that cover
+  // them inject their own readers or TR_ENV_FILE.
+  TR_SECRETS_NO_KEYCHAIN: '1',
+  TR_ENV_FILE: '/nonexistent/total-recall-test/tr.env',
+}
+
+// Timing-, fs-watcher-, or shared-state-sensitive specs that must run sequentially.
+const serialSpecs = [
+  'src/core/throttled-fetch.spec.mjs',
+  'src/core/secrets-store.spec.mjs',
+]
+
+// Non-frontend spec files that interact with DOM globals (window/document).
+const extraJsdomSpecs = [
+  'src/core/app-deploy/ui-elements.spec.mjs',
+  'src/server/routes/wifi-dashboard.integration.spec.mjs',
+]
+
+const sharedServerDeps = {
+  external: nativeEsmPluginPackages,
+  inline: [/frontend[\/]node_modules/, 'react-router', 'react-router-dom'],
+}
+
 export default defineConfig({
   plugins: [react()],
   // The dashboard has its own lockfile; tests must share one React dispatcher.
   resolve: { dedupe: ['react', 'react-dom', 'react-router', 'react-router-dom'] },
   test: {
-    environment: 'jsdom',
-    // Apply React deduplication to separately installed dashboard dependencies too.
-    server: { deps: { external: nativeEsmPluginPackages, inline: [/frontend[\/]node_modules/, 'react-router', 'react-router-dom'] } },
-    globals: true,
     // Default 5000ms is too tight for CPU-bound work (scrypt key derivation, module
-    // imports doing real init) under contention from the rest of the suite running
-    // concurrently — several unrelated tests intermittently timed out at exactly 5000ms
-    // with no logic error, only under load. Individual slow tests can still override this.
+    // imports doing real init) under contention. Individual slow tests can override this.
     testTimeout: 20000,
-    // Run spec FILES one at a time (each still gets a fresh module registry).
-    //
-    // Several specs assert on wall-clock behaviour — queue depth after a
-    // rate-limit interval, fs watchers firing, file permissions — and those
-    // assertions are only valid when the machine isn't saturated by other spec
-    // files running concurrently. Measured over repeated full runs, that
-    // contention made throttled-fetch (3 tests) and secrets-store (1 test)
-    // fail intermittently while passing 15/15 in isolation. This trades a
-    // slower suite for a deterministic one; a flaky suite is worth nothing
-    // because nobody can tell a real regression from noise.
-    fileParallelism: false,
-    exclude: ['**/node_modules/**', '**/.agent/**', '**/.agents/**', '**/.claude/**', '**/.cursor/**', '**/.gemini/**', '**/.codex/**', '**/.hermes/**', '**/knowledge-catalog/**', 'scratch/**'],
-    // The secrets store falls back to the host's Keychain entry and
-    // ~/.agent/tr.env when TR_SECRETS_PASSWORD is unset. Specs that clear the
-    // variable to test the no-password path must not find the machine's real
-    // password, so both fallbacks are off for the suite; the specs that cover
-    // them inject their own readers or TR_ENV_FILE.
-    env: {
-      TR_SECRETS_NO_KEYCHAIN: '1',
-      TR_ENV_FILE: '/nonexistent/total-recall-test/tr.env',
-    },
-    setupFiles: ['./scripts/test-memory-root.mjs', './frontend/src/setupTests.ts'],
+    globals: true,
+    env: commonEnv,
     coverage: {
       provider: 'v8',
       thresholds: {
@@ -111,6 +125,47 @@ export default defineConfig({
         branches: 80,
         statements: 80,
       }
-    }
+    },
+    // Fast Ship Sequence (PR-SHIP-FAST-01): split into 3 isolated projects so
+    // ~500 Node/CLI specs run in parallel without booting jsdom or setupTests.ts,
+    // while timing-sensitive specs stay deterministic in `serial`.
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'node',
+          environment: 'node',
+          fileParallelism: true,
+          include: ['**/*.{spec,test}.{mjs,js,cjs,ts,tsx}'],
+          exclude: [...commonExclude, 'frontend/src/**', ...extraJsdomSpecs, ...serialSpecs],
+          setupFiles: ['./scripts/test-memory-root.mjs'],
+          server: { deps: sharedServerDeps },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'frontend',
+          environment: 'jsdom',
+          fileParallelism: true,
+          include: ['frontend/src/**/*.{spec,test}.{ts,tsx,js,jsx}', ...extraJsdomSpecs],
+          exclude: [...commonExclude, ...serialSpecs],
+          setupFiles: ['./scripts/test-memory-root.mjs', './frontend/src/setupTests.ts'],
+          server: { deps: sharedServerDeps },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'serial',
+          environment: 'node',
+          fileParallelism: false,
+          include: serialSpecs,
+          exclude: commonExclude,
+          setupFiles: ['./scripts/test-memory-root.mjs'],
+          server: { deps: sharedServerDeps },
+        },
+      },
+    ],
   },
 })
