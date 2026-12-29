@@ -65,7 +65,7 @@ describe('plugin inventory and CLI library lifecycle', () => {
     // ODC-R4: the plugin reaches agents through the library above, never as a list in an entry file.
     for (const file of ['AGENTS.md', 'INSTRUCTIONS.md', 'CLAUDE.md', '.agents/rules/AGENTS.md']) {
       const entry = fs.readFileSync(path.join(root, file), 'utf8');
-      expect(entry).toContain('total-recall plugin library');
+      expect(entry).toContain('present plugin library');
       expect(entry).not.toContain('catalog-example');
     }
     const removed = await uninstallPlugin('catalog-example', { projectRoot: root });
@@ -153,7 +153,7 @@ describe('plugin inventory and CLI library lifecycle', () => {
     expect(result.compilation.ok).toBe(true);
     expect(fs.lstatSync(path.join(root, 'CLAUDE.md')).isSymbolicLink()).toBe(true);
     expect(fs.readFileSync(target, 'utf8')).toContain('Keep this wording.');
-    expect(fs.readFileSync(target, 'utf8')).toContain('Total Recall: start here');
+    expect(fs.readFileSync(target, 'utf8')).toContain('Present: start here');
     expect(fs.readFileSync(target, 'utf8')).not.toContain('catalog-example');
   });
 

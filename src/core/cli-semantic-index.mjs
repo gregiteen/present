@@ -347,6 +347,11 @@ const CORE_METADATA = {
     usage: 'total-recall brief',
     effect: 'read'
   },
+  brand: {
+    description: 'Inspect, set, or reset the active SSSS-backed workspace brand identity and CLI alias.',
+    usage: 'present brand [status|set|reset] [--json]',
+    effect: 'write'
+  },
   group: {
     description: 'Manage cross-project skill groups and access sets.',
     usage: 'total-recall group [list|add|remove]',

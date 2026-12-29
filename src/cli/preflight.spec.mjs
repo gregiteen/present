@@ -1426,7 +1426,7 @@ describe('Antigravity non-truncating paged tr-preflight delivery (real process)'
       expect(headerMatch, part1.stdout).not.toBeNull();
       const totalParts = Number(headerMatch[1]);
       expect(totalParts).toBeGreaterThanOrEqual(2);
-      expect(part1.stdout).toContain('total-recall tr-preflight --ack --part 2');
+      expect(part1.stdout).toContain('present tr-preflight --ack --part 2');
 
       // Fail-closed: --check and working tools are denied until all parts are read.
       const checkPending = cli(['tr-preflight', '--check', '--json']);
@@ -1438,7 +1438,7 @@ describe('Antigravity non-truncating paged tr-preflight delivery (real process)'
       expect(deniedWork.answer).toMatchObject({
         decision: 'deny',
         rule: 'receipt:pending-parts',
-        fix: 'total-recall tr-preflight --ack --part 2',
+        fix: 'present tr-preflight --ack --part 2',
       });
 
       // Skipping ahead fails closed.

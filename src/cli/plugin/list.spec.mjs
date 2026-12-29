@@ -26,7 +26,7 @@ describe('list.mjs', () => {
       const before = run('plugin', 'list', '--json');
       expect(before.status, before.stderr).toBe(0);
       expect(JSON.parse(before.stdout).find(plugin => plugin.id === 'git')).toMatchObject({
-        core: true, default_installation: { status: 'missing', repair: 'total-recall update --defaults' },
+        core: true, default_installation: { status: 'missing', repair: 'present update --defaults' },
       });
       expect(run('plugin', 'list').stdout).toContain('Default plugin git is missing');
       const doctor = run('doctor');

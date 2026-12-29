@@ -35,7 +35,7 @@ describe('memory-init writes a project surface at the repo root', () => {
 
     const atRoot = path.join(root, 'INSTRUCTIONS.md');
     expect(fs.existsSync(atRoot), 'project surface belongs at the repo root').toBe(true);
-    expect(fs.readFileSync(atRoot, 'utf8')).toContain('Total Recall: start here');
+    expect(fs.readFileSync(atRoot, 'utf8')).toContain('Present: start here');
     expect(inspectRequiredPlugins(path.join(root, '.agent/skills/total-recall')).status).toBe('ready');
     const content = fs.readFileSync(atRoot, 'utf8');
     // ODC-R4: no CLI inventory in an entry file; agents look commands up when needed.
