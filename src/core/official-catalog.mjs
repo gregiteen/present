@@ -19,7 +19,7 @@ export const DEFAULT_OFFICIAL_CATALOG_PATH = path.join(__dirname, 'official-cata
 
 /** Ed25519 SPKI public key (PEM) for verifying official-catalog.json offline. */
 export const OFFICIAL_CATALOG_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAhMwIlMN3TwMNjvxka5uDTfw4VQJC7/WrkIZpmoc3oNo=
+MCowBQYDK2VwAyEAmnQ+5/0vtf0sdJjf3Rq1rv7aoa+kQbNARY/qVqk5esM=
 -----END PUBLIC KEY-----`;
 
 const GITHUB_PIN_RE = /^github:([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9._-]{1,100})@([0-9a-f]{40})$/i;

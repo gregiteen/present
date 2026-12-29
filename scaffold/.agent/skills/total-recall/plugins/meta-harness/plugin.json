@@ -1,7 +1,7 @@
 {
   "id": "meta-harness",
   "name": "Metaharness",
-  "version": "0.5.84",
+  "version": "0.5.85",
   "description": "Discover, configure, document, track, and run coding agent harnesses through Present across mesh nodes.",
   "configuration": {
     "fields": [
