@@ -1,3 +1,9 @@
+## 3.52.46 — 2026-12-28
+
+- Synchronize `total-recall-brain`, `present-cli`, and `@gregiteen/present` at `3.52.46` with tracked companion manifests under `packages/`, forwarding `present`, `prsnt`, `present-cli`, `total-recall`, `total-recall-memory`, and `total-recall-server-release` bin shims plus `.` and `./memory` ESM re-exports, and exclude companion sources from self-consumer updates (`COMPANION_BRAIN_PACKAGES`).
+- Ship `docs/QUICKSTART.md`, `SECURITY.md`, and `CONTRIBUTING.md` in the published package alongside the locked Present brand identity, `prsnt` CLI alias, Ed25519-signed official plugin catalog, and Auth-only credential boundaries across all 19 bundled defaults.
+- Add `0o600` binary `Float64Array` embeddings sidecar cache, `total-recall context preload`, 3-stage progressive context capsules (`--progressive`), shared fail-open Verifiable Intelligence verified-facts snapshot rendering, and direct `ai-models` routing for rule checks with Lesson Fix fenced off by default.
+
 ## 3.52.42 — 2026-12-21
 
 - Converge server release home swap only after listeners bind every configured mesh address, and recognize matching-version source checkouts in daemon health observations.

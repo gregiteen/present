@@ -22,6 +22,7 @@ import { sourceRuntimeLeasesActive } from './source-runtime-guard.mjs';
 import { recoverAbandonedPnpmStages } from './npm-stage-recovery.mjs';
 
 export const BRAIN_PACKAGES = ['total-recall-brain', '@gregiteen/ssss-cli'];
+export const COMPANION_BRAIN_PACKAGES = ['present-cli', '@gregiteen/present'];
 const sections = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
 // memory-derived holds archived plugin copies (plugin-replacements); updating one
 // reinstalled its whole dev tree into an archive nothing ever runs.
@@ -115,10 +116,10 @@ export function discoverBrainConsumers(roots, { onError, installedPlugins = new 
         .filter(([key]) => BRAIN_PACKAGES.includes(canonical(key)) && canonical(key) !== pkg.name)
         .map(([key, declared]) => ({ section, key, package: canonical(key), declared,
           ...installedBrainPackage(real, key) })));
-      // A source checkout of a brain package is not a consumer: its pins move only
+      // A source checkout of a brain or companion package is not a consumer: its pins move only
       // with its own releases (updateSourceBrainPackage). Rewriting them left the
       // cloud server's checkout dirty, and the release runner refuses a dirty one.
-      const brainSource = BRAIN_PACKAGES.includes(pkg.name);
+      const brainSource = BRAIN_PACKAGES.includes(pkg.name) || COMPANION_BRAIN_PACKAGES.includes(pkg.name);
       if (deps.length && !brainSource) consumers.push({ root: real, file, pkg, deps, runtimeOnly });
     }
     for (const entry of fs.readdirSync(real, { withFileTypes: true })) {

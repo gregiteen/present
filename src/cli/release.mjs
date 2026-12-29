@@ -24,7 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { BRAIN_PACKAGES, discoverBrainConsumers, installedBrainPackage, linkedPluginOwners, updateAllBrains } from '../core/brain-updates.mjs';
+import { BRAIN_PACKAGES, COMPANION_BRAIN_PACKAGES, discoverBrainConsumers, installedBrainPackage, linkedPluginOwners, updateAllBrains } from '../core/brain-updates.mjs';
 import { globalBrainDir } from '../core/local-config.mjs';
 import { listUpdateRoots, rootsFromEnv } from '../core/package-auto-update.mjs';
 import { globalPluginsDir } from '../core/plugin-loader.mjs';
@@ -214,6 +214,9 @@ export function consumerState(root, pkg, version = null) {
   if (fs.existsSync(pkgFile)) {
     try {
       const j = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
+      if (COMPANION_BRAIN_PACKAGES.includes(j.name)) {
+        return { root, declared: null, installed: null, satisfied: false, reason: 'companion-source' };
+      }
       const all = { ...(j.dependencies || {}), ...(j.devDependencies || {}), ...(j.optionalDependencies || {}) };
       declared = all[pkg] ?? null;
       devOnly = Boolean(j.devDependencies?.[pkg]) && !j.dependencies?.[pkg] && !j.optionalDependencies?.[pkg];

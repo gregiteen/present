@@ -1,6 +1,6 @@
 {
   "name": "total-recall-brain",
-  "version": "3.52.45",
+  "version": "3.52.46",
   "description": "Present (total-recall-brain): Current awareness, portable SSSS memory, compiled instructions, and composable CLI capabilities across coding harnesses and devices.",
   "type": "module",
   "bin": {
@@ -34,16 +34,21 @@
     "scripts/scaffold-plugins.json",
     "docs/ARCHITECTURE.md",
     "docs/IDE_INTEGRATION.md",
+    "docs/QUICKSTART.md",
     "docs/reference/cli-reference.md",
     "docs/reference/CLI_INVENTORY.md",
     "docs/SSSS.md",
     "README.md",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
     "LICENSE",
     "package.json",
     "metadata.plugin.schema.json"
   ],
   "exports": {
     ".": "./src/server/index.mjs",
+    "./bin/*": "./bin/*",
+    "./package.json": "./package.json",
     "./fixtures/*": "./fixtures/*",
     "./src/core/*": "./src/core/*",
     "./memory": "./src/server/memory-app.mjs",

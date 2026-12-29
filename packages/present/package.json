@@ -1,0 +1,51 @@
+{
+  "name": "@gregiteen/present",
+  "version": "3.52.46",
+  "description": "Present — Current awareness, portable SSSS memory, compiled instructions, and composable CLI capabilities across coding harnesses and devices.",
+  "type": "module",
+  "publishConfig": {
+    "access": "public"
+  },
+  "bin": {
+    "present": "bin/present.mjs",
+    "prsnt": "bin/present.mjs",
+    "present-cli": "bin/present.mjs",
+    "total-recall": "bin/present.mjs",
+    "total-recall-memory": "bin/total-recall-memory.mjs",
+    "total-recall-server-release": "bin/total-recall-server-release.mjs"
+  },
+  "exports": {
+    ".": "./index.mjs",
+    "./memory": "./memory.mjs"
+  },
+  "files": [
+    "bin/",
+    "index.mjs",
+    "memory.mjs",
+    "README.md"
+  ],
+  "dependencies": {
+    "total-recall-brain": "3.52.46"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gregiteen/total-recall.git",
+    "directory": "packages/present"
+  },
+  "homepage": "https://present.gregiteen.xyz",
+  "bugs": {
+    "url": "https://github.com/gregiteen/present/issues"
+  },
+  "keywords": [
+    "present",
+    "present-cli",
+    "prsnt",
+    "ssss",
+    "ai",
+    "memory",
+    "cli",
+    "agents"
+  ],
+  "author": "gregiteen",
+  "license": "MIT"
+}
