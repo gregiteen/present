@@ -136,6 +136,7 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           fileParallelism: true,
+          maxWorkers: 4,
           include: ['**/*.{spec,test}.{mjs,js,cjs,ts,tsx}'],
           exclude: [...commonExclude, 'frontend/src/**', ...extraJsdomSpecs, ...serialSpecs],
           setupFiles: ['./scripts/test-memory-root.mjs'],
