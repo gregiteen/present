@@ -105,6 +105,7 @@ const serialSpecs = [
   'src/core/post-mortem-lessons.spec.mjs',
   'src/core/skill-config.spec.mjs',
   'src/cli/plugin/create.spec.mjs',
+  'src/core/context-dispatch.integration.spec.mjs',
 ]
 
 // Non-frontend spec files that interact with DOM globals (window/document).

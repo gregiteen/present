@@ -4,7 +4,7 @@
   "name": "Automations",
   "version": "1.4.20",
   "description": "Run scheduled plugin tasks and inspect automation sources, triggers, observed outcomes and coverage across the mesh.",
-  "author": "Total Recall",
+  "author": "Present",
   "license": "MIT",
   "reuse": {
     "commands": [
@@ -23,7 +23,7 @@
       "List scheduled tasks and automations across the mesh",
       "Check an automation's real outcome",
       "Cancel a pending local task",
-      "Schedule or run a composed Total Recall command"
+      "Schedule or run a composed Present command"
     ],
     "owned_commands": [
       {

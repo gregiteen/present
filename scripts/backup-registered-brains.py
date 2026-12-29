@@ -40,6 +40,7 @@ def record_receipt(state,last_success,data):
 
 def main():
     parser=argparse.ArgumentParser();parser.add_argument('--base',required=True);parser.add_argument('--branch',required=True);parser.add_argument('--remote',required=True);parser.add_argument('--require-mount');parser.add_argument('--verify-data',action='store_true');a=parser.parse_args()
+    if a.remote.lower()=='gregiteen/total-recall-encrypted-brain-backups':a.remote='gregiteen/present-encrypted-brain-backups'
     if not re.fullmatch(r'[a-z0-9-]+',a.branch):raise ValueError('Invalid backup branch')
     base=pathlib.Path(a.base).resolve(strict=True)
     if a.require_mount and not os.path.ismount(a.require_mount):raise RuntimeError('Required backup volume not mounted')

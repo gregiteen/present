@@ -33,7 +33,7 @@ for (const id of DEFAULT_PLUGIN_IDS) {
     description: manifest?.description || '',
     tier: 'core',
     bundled: true,
-    repo: `https://github.com/gregiteen/tr-plugin-${id}`,
+    repo: `https://github.com/gregiteen/present-plugin-${id}`,
     commit: null,
     use_cases: Array.isArray(manifest?.use_cases) ? manifest.use_cases : [],
   });

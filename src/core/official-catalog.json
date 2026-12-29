@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "publisher": "iiiii",
-  "updatedAt": "2026-12-28T02:30:09.879Z",
+  "updatedAt": "2026-12-29T02:22:08.121Z",
   "plugins": [
     {
       "id": "auth",
@@ -10,7 +10,7 @@
       "description": "Encrypted credentials, repository bindings, dashboard sign-in and access across brains and machines.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-auth",
+      "repo": "https://github.com/gregiteen/present-plugin-auth",
       "commit": null,
       "use_cases": [
         "security",
@@ -21,10 +21,10 @@
       "id": "ssss",
       "name": "SSSS",
       "version": "0.2.11",
-      "description": "Canonical SSSS distribution, scaffolding and validation for Total Recall installations.",
+      "description": "Canonical SSSS distribution, scaffolding and validation for Present installations.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-ssss",
+      "repo": "https://github.com/gregiteen/present-plugin-ssss",
       "commit": null,
       "use_cases": [
         "software-development",
@@ -38,7 +38,7 @@
       "description": "Control-server mesh administration, Tailscale SSH, and peer node discovery.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-mesh",
+      "repo": "https://github.com/gregiteen/present-plugin-mesh",
       "commit": null,
       "use_cases": []
     },
@@ -46,10 +46,10 @@
       "id": "openwiki",
       "name": "OpenWiki",
       "version": "0.5.10",
-      "description": "Multi-repo knowledge graph and documentation wiki engine for Total Recall.",
+      "description": "Multi-repo knowledge graph and documentation wiki engine for Present.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-openwiki",
+      "repo": "https://github.com/gregiteen/present-plugin-openwiki",
       "commit": null,
       "use_cases": []
     },
@@ -60,7 +60,7 @@
       "description": "Dynamic agent command composition engine with pipeline registration, versioning, and execution.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-composable-cli",
+      "repo": "https://github.com/gregiteen/present-plugin-composable-cli",
       "commit": null,
       "use_cases": []
     },
@@ -68,10 +68,10 @@
       "id": "meta-harness",
       "name": "Metaharness",
       "version": "0.5.84",
-      "description": "Discover, configure, document, track, and run coding agent harnesses through Total Recall across mesh nodes.",
+      "description": "Discover, configure, document, track, and run coding agent harnesses through Present across mesh nodes.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-meta-harness",
+      "repo": "https://github.com/gregiteen/present-plugin-meta-harness",
       "commit": null,
       "use_cases": []
     },
@@ -82,7 +82,7 @@
       "description": "Repository quality status, gate coverage, lint rules, and test compliance reporting.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-code-quality",
+      "repo": "https://github.com/gregiteen/present-plugin-code-quality",
       "commit": null,
       "use_cases": [
         "software-development"
@@ -95,7 +95,7 @@
       "description": "Machine and device security assessments for macOS, Linux, Windows, Android, Chromebook, iPhone and iPad, with explicit measured and manual coverage.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-security",
+      "repo": "https://github.com/gregiteen/present-plugin-security",
       "commit": null,
       "use_cases": []
     },
@@ -106,7 +106,7 @@
       "description": "Local embedding model management: provider/model status, benchmark, index build and coverage",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-embeddings",
+      "repo": "https://github.com/gregiteen/present-plugin-embeddings",
       "commit": null,
       "use_cases": [
         "operations",
@@ -117,10 +117,10 @@
       "id": "git",
       "name": "Git",
       "version": "2.5.6",
-      "description": "The whole git CLI through Total Recall: sign-in from the auth store, guarded commits and pushes, undo, fleet state, and the intent behind every change.",
+      "description": "The whole git CLI through Present: sign-in from the auth store, guarded commits and pushes, undo, fleet state, and the intent behind every change.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-git",
+      "repo": "https://github.com/gregiteen/present-plugin-git",
       "commit": null,
       "use_cases": [
         "software-development"
@@ -133,7 +133,7 @@
       "description": "Run scheduled plugin tasks and inspect automation sources, triggers, observed outcomes and coverage across the mesh.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-automations",
+      "repo": "https://github.com/gregiteen/present-plugin-automations",
       "commit": null,
       "use_cases": [
         "automation",
@@ -147,7 +147,7 @@
       "description": "Operator alert dispatcher across desktop notifications, SMS, and webhook endpoints with quiet hours.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-operator-alerts",
+      "repo": "https://github.com/gregiteen/present-plugin-operator-alerts",
       "commit": null,
       "use_cases": [
         "alerting"
@@ -160,7 +160,7 @@
       "description": "Conservative skill optimization on an explicitly selected daemon node and authorized roots.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-skill-manager",
+      "repo": "https://github.com/gregiteen/present-plugin-skill-manager",
       "commit": null,
       "use_cases": [
         "skills",
@@ -174,7 +174,7 @@
       "description": "Unified mesh and cloud filestore inventory, capacity, backup, restore and safe storage lifecycle management",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-storage",
+      "repo": "https://github.com/gregiteen/present-plugin-storage",
       "commit": null,
       "use_cases": [
         "storage-management"
@@ -187,7 +187,7 @@
       "description": "The sanctioned front door for project work: resolve the owning project, track direct or orchestrated work in its five Project Manager documents and Action Log, and verify closure.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-project-manager",
+      "repo": "https://github.com/gregiteen/present-plugin-project-manager",
       "commit": null,
       "use_cases": [
         "project-management"
@@ -197,10 +197,10 @@
       "id": "plugin-manager",
       "name": "Plugin Manager",
       "version": "0.1.5",
-      "description": "Autonomous plugin lifecycle manager: create, install, update, refresh, info, library, vendor, share, and audit Total Recall plugins and their skills.",
+      "description": "Autonomous plugin lifecycle manager: create, install, update, refresh, info, library, vendor, share, and audit Present plugins and their skills.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-plugin-manager",
+      "repo": "https://github.com/gregiteen/present-plugin-plugin-manager",
       "commit": null,
       "use_cases": [
         "software-development"
@@ -213,7 +213,7 @@
       "description": "Inspect and manage OS-level Wi-Fi interfaces, scans, saved profiles, and connections locally and across mesh nodes.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-wifi",
+      "repo": "https://github.com/gregiteen/present-plugin-wifi",
       "commit": null,
       "use_cases": [
         "networking",
@@ -227,7 +227,7 @@
       "description": "SearXNG-powered creative metasearch with categories, deep research, and memory integration.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-creative-search",
+      "repo": "https://github.com/gregiteen/present-plugin-creative-search",
       "commit": null,
       "use_cases": [
         "research",
@@ -243,13 +243,13 @@
       "description": "Typed decisions (choice, yes/no, score) on the OpenAI Decisions API or OpenRouter, with confidence gates, fallbacks and SSSS decision records.",
       "tier": "core",
       "bundled": true,
-      "repo": "https://github.com/gregiteen/tr-plugin-decision",
+      "repo": "https://github.com/gregiteen/present-plugin-decision",
       "commit": null,
       "use_cases": []
     }
   ],
   "signature": {
     "algorithm": "ed25519",
-    "value": "AExMKNyxe6uHLvTNS9luZ2NZVSXyxwNHTEVAUsRX5Www5rxb2uxTNNqO2IjJ3xn7QbA8Wqy3k01mIwme80ZPCw=="
+    "value": "ktGKBlm09O0w6JrjqjUduK1jeW3V8bofU4AKYIQZ2L4HR2lQiiCDkj1GPZECr1VQM2GBUI0JNASabAM0HWKNAQ=="
   }
 }

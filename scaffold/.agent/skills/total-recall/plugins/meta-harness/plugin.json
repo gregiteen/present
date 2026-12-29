@@ -2,7 +2,7 @@
   "id": "meta-harness",
   "name": "Metaharness",
   "version": "0.5.84",
-  "description": "Discover, configure, document, track, and run coding agent harnesses through Total Recall across mesh nodes.",
+  "description": "Discover, configure, document, track, and run coding agent harnesses through Present across mesh nodes.",
   "configuration": {
     "fields": [
       {
@@ -86,7 +86,7 @@
     {
       "id": "meta-harness",
       "path": "./skills/meta-harness/SKILL.md",
-      "description": "Discover, route, coordinate, review and run coding agent harnesses through Total Recall across mesh nodes."
+      "description": "Discover, route, coordinate, review and run coding agent harnesses through Present across mesh nodes."
     }
   ],
   "gate": {
@@ -325,7 +325,7 @@
       },
       {
         "name": "evaluation-run",
-        "description": "Compare two pinned Total Recall revisions on CLI and Lesson Review cases, verify on a second Mesh node, and save an SSSS receipt",
+        "description": "Compare two pinned Present revisions on CLI and Lesson Review cases, verify on a second Mesh node, and save an SSSS receipt",
         "effect": "write",
         "output": "json",
         "terminal_only": true,
@@ -672,7 +672,7 @@
       },
       {
         "name": "dispatch",
-        "description": "Run a task from stdin JSON {agent, cwd, prompt, timeoutMs?} (pass --stdin) after automatic Total Recall bootstrap",
+        "description": "Run a task from stdin JSON {agent, cwd, prompt, timeoutMs?} (pass --stdin) after automatic Present bootstrap",
         "effect": "write",
         "output": "json",
         "args": [
@@ -1095,7 +1095,7 @@
       },
       {
         "name": "included-bind-claude-token",
-        "description": "Bind the Claude subscription token (claude setup-token) stored in Total Recall Auth, after Claude accepts it",
+        "description": "Bind the Claude subscription token (claude setup-token) stored in Present Auth, after Claude accepts it",
         "effect": "write",
         "output": "json",
         "args": [
@@ -1138,7 +1138,7 @@
       },
       {
         "name": "openrouter-bind",
-        "description": "Authorize an explicit OpenRouter harness with a verified Total Recall Auth key and catalog model",
+        "description": "Authorize an explicit OpenRouter harness with a verified Present Auth key and catalog model",
         "effect": "write",
         "output": "json",
         "args": [
@@ -2432,7 +2432,7 @@
   },
   "tasks": [
     {
-      "intent": "Keep official agent documentation and Total Recall integrations current",
+      "intent": "Keep official agent documentation and Present integrations current",
       "schedule": "0 4 * * 0",
       "command": "maintenance",
       "placement": "selected-node",
