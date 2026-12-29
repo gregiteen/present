@@ -115,6 +115,7 @@ export default defineConfig({
     // Default 5000ms is too tight for CPU-bound work (scrypt key derivation, module
     // imports doing real init) under contention. Individual slow tests can override this.
     testTimeout: 20000,
+    maxWorkers: 4,
     globals: true,
     env: commonEnv,
     coverage: {
@@ -136,7 +137,6 @@ export default defineConfig({
           name: 'node',
           environment: 'node',
           fileParallelism: true,
-          maxWorkers: 4,
           include: ['**/*.{spec,test}.{mjs,js,cjs,ts,tsx}'],
           exclude: [...commonExclude, 'frontend/src/**', ...extraJsdomSpecs, ...serialSpecs],
           setupFiles: ['./scripts/test-memory-root.mjs'],
