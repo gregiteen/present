@@ -90,10 +90,21 @@ const commonEnv = {
   TR_ENV_FILE: '/nonexistent/total-recall-test/tr.env',
 }
 
-// Timing-, fs-watcher-, or shared-state-sensitive specs that must run sequentially.
+// Timing-, fs-watcher-, shared-state-, or heavy CLI-spawning specs that must run sequentially.
 const serialSpecs = [
   'src/core/throttled-fetch.spec.mjs',
   'src/core/secrets-store.spec.mjs',
+  'src/server/memory-app.spec.mjs',
+  'src/cli/command.spec.mjs',
+  'src/cli/init.spec.mjs',
+  'src/cli/remember-brevity.spec.mjs',
+  'src/cli/remember.spec.mjs',
+  'src/core/lesson-memory.spec.mjs',
+  'src/core/plugin-runner.spec.mjs',
+  'src/core/plugin-updates.spec.mjs',
+  'src/core/post-mortem-lessons.spec.mjs',
+  'src/core/skill-config.spec.mjs',
+  'src/cli/plugin/create.spec.mjs',
 ]
 
 // Non-frontend spec files that interact with DOM globals (window/document).
@@ -161,6 +172,7 @@ export default defineConfig({
           name: 'serial',
           environment: 'node',
           fileParallelism: false,
+          sequence: { groupOrder: 1 },
           include: serialSpecs,
           exclude: commonExclude,
           setupFiles: ['./scripts/test-memory-root.mjs'],
