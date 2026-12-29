@@ -21,6 +21,7 @@ export const DEFAULT_BRAND = Object.freeze({
   wordmark: 'present',
   displayName: 'Present',
   assistantName: 'Present',
+  homeName: 'Present Home',
   domain: 'present.gregiteen.xyz',
   cliCommand: 'present',
   tagline: 'Always in the present — current project decisions, portable SSSS memory, and compiled CLI actions across every coding tool and device.',
@@ -40,7 +41,7 @@ export const DEFAULT_BRAND = Object.freeze({
   }),
 });
 
-const TOP_KEYS = new Set(['id', 'wordmark', 'displayName', 'assistantName', 'domain', 'cliCommand', 'tagline', 'assets', 'theme']);
+const TOP_KEYS = new Set(['id', 'wordmark', 'displayName', 'assistantName', 'homeName', 'domain', 'cliCommand', 'tagline', 'assets', 'theme']);
 const ASSET_KEYS = new Set(['lockupDark', 'lockupLight', 'markDark', 'markLight']);
 const THEME_KEYS = new Set(['surfaceLight', 'surfaceDark', 'inkLight', 'inkDark', 'borderLight', 'borderDark']);
 
@@ -94,7 +95,7 @@ export function validateBrandOverride(input) {
       } else {
         clean[key] = val.trim();
       }
-    } else if (key === 'wordmark' || key === 'displayName' || key === 'assistantName') {
+    } else if (key === 'wordmark' || key === 'displayName' || key === 'assistantName' || key === 'homeName') {
       if (typeof val !== 'string' || !val.trim() || val.trim().length > 64) {
         errors.push(`${key} must be a non-empty string up to 64 characters`);
       } else {
@@ -163,10 +164,12 @@ export function mergeBrand(override) {
       theme: { ...DEFAULT_BRAND.theme },
     };
   }
+  const displayName = override.displayName || DEFAULT_BRAND.displayName;
   return {
     ...DEFAULT_BRAND,
     ...override,
-    assistantName: override.assistantName || override.displayName || DEFAULT_BRAND.assistantName,
+    assistantName: override.assistantName || displayName,
+    homeName: override.homeName || `${displayName} Home`,
     assets: { ...DEFAULT_BRAND.assets, ...(isPlainObject(override.assets) ? override.assets : {}) },
     theme: { ...DEFAULT_BRAND.theme, ...(isPlainObject(override.theme) ? override.theme : {}) },
   };
@@ -328,6 +331,11 @@ function findVaultDirForCli(explicitVaultDir, cwd) {
   return null;
 }
 
+const IGNORED_INVOKED_NAMES = new Set([
+  'total-recall', 'node', 'nodejs', 'vitest', 'forks', 'threads',
+  'vmforks', 'vmthreads', 'child', 'worker', 'jest', 'mocha', 'runner',
+]);
+
 /**
  * Resolve the active brand identity and CLI command name for any CLI surface.
  * Honors per-brain SSSS `preferences/brand-identity.md` overrides, explicit env
@@ -341,11 +349,12 @@ export function resolveCliBrand({ vaultDir, cwd, argv1 = process.argv[1], env = 
   const rawInvoked = path.basename(String(argv1 || '')).replace(/\.(m?js|cjs)$/i, '');
   const invokedCli = ID_RE.test(rawInvoked) ? rawInvoked : null;
   const envCli = String(env?.PRESENT_CLI_NAME || env?.TR_CLI_NAME || '').trim();
+  const isIgnoredInvoked = !invokedCli || IGNORED_INVOKED_NAMES.has(invokedCli.toLowerCase());
   const cliCommand = ID_RE.test(envCli)
     ? envCli
     : (override && brand.cliCommand)
       ? brand.cliCommand
-      : (invokedCli && invokedCli !== 'total-recall' && invokedCli !== 'node' && invokedCli !== 'vitest')
+      : !isIgnoredInvoked
         ? invokedCli
         : brand.cliCommand;
   return {
@@ -354,4 +363,124 @@ export function resolveCliBrand({ vaultDir, cwd, argv1 = process.argv[1], env = 
     invokedCli,
     override,
   };
+}
+
+export const PERMANENT_CLI_BIN_NAMES = Object.freeze(['total-recall', 'present', 'prsnt']);
+
+/**
+ * Set of accepted CLI binary names for gate admission and command parsing,
+ * always retaining permanent fallback aliases alongside the configured cliCommand.
+ */
+export function brandBinNames(brand = DEFAULT_BRAND) {
+  const names = new Set(PERMANENT_CLI_BIN_NAMES);
+  const cli = String(brand?.cliCommand || '').trim();
+  if (ID_RE.test(cli)) names.add(cli);
+  return names;
+}
+
+/**
+ * Return the token map used for `{{brand.<key>}}` interpolation across rules,
+ * skills, surfaces, and CLI notices.
+ */
+export function brandTokens(brand = DEFAULT_BRAND) {
+  const resolved = mergeBrand(brand);
+  return {
+    id: resolved.id,
+    wordmark: resolved.wordmark,
+    displayName: resolved.displayName,
+    assistantName: resolved.assistantName,
+    homeName: resolved.homeName,
+    domain: resolved.domain,
+    cliCommand: resolved.cliCommand,
+    tagline: resolved.tagline,
+  };
+}
+
+/**
+ * Interpolate `{{brand.<key>}}` placeholders in prose/templates.
+ * Unknown placeholders remain untouched so non-brand template syntax is preserved.
+ */
+export function interpolateBrandText(text, brand = DEFAULT_BRAND) {
+  const input = String(text ?? '');
+  if (!input.includes('{{brand.')) return input;
+  const tokens = brandTokens(brand);
+  return input.replace(/\{\{brand\.([a-zA-Z]+)\}\}/g, (match, key) => (
+    Object.hasOwn(tokens, key) ? String(tokens[key]) : match
+  ));
+}
+
+export function buildAckCommand(brand = DEFAULT_BRAND) {
+  const cli = ID_RE.test(String(brand?.cliCommand || '').trim()) ? brand.cliCommand.trim() : DEFAULT_BRAND.cliCommand;
+  return `${cli} tr-preflight --ack --task "<task>" --action read,edit,test`;
+}
+
+function escapeHtmlAttr(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+/**
+ * Build a runtime PWA manifest JSON object overlaid with the resolved BrandIdentity.
+ */
+export function renderManifestForBrand(baseManifest = {}, brand = DEFAULT_BRAND) {
+  const resolved = mergeBrand(brand);
+  const icons = Array.isArray(baseManifest.icons) ? baseManifest.icons.map((icon) => ({ ...icon })) : [];
+  if (icons[0]?.type === 'image/svg+xml' && resolved.assets.markDark) {
+    icons[0].src = resolved.assets.markDark;
+  }
+  if (icons[1]?.type === 'image/svg+xml' && resolved.assets.markLight) {
+    icons[1].src = resolved.assets.markLight;
+  }
+  return {
+    ...baseManifest,
+    name: resolved.displayName,
+    short_name: resolved.displayName,
+    description: resolved.tagline,
+    background_color: resolved.theme.surfaceDark || baseManifest.background_color || '#09090b',
+    theme_color: resolved.theme.surfaceDark || baseManifest.theme_color || '#09090b',
+    ...(icons.length ? { icons } : {}),
+  };
+}
+
+/**
+ * Inject resolved BrandIdentity into index.html metadata at request time
+ * so white-label branding updates require zero frontend rebuilds.
+ */
+export function injectBrandIntoHtml(html, brand = DEFAULT_BRAND) {
+  const resolved = mergeBrand(brand);
+  const display = escapeHtmlAttr(resolved.displayName);
+  const tagline = escapeHtmlAttr(resolved.tagline);
+  const themeColor = escapeHtmlAttr(resolved.theme.surfaceDark || '#09090b');
+  const url = resolved.domain ? `https://${escapeHtmlAttr(resolved.domain)}/` : '/';
+  const titleText = resolved.displayName === DEFAULT_BRAND.displayName
+    ? `${display} — Portable SSSS Memory &amp; CLI for AI Tools`
+    : `${display}`;
+
+  let out = String(html ?? '');
+  out = out.replace(/<title>[^<]*<\/title>/i, `<title>${titleText}</title>`);
+  out = out.replace(/(<meta\s+name="description"\s+content=")[^"]*(")/i, `$1${tagline}$2`);
+  out = out.replace(/(<meta\s+property="og:site_name"\s+content=")[^"]*(")/i, `$1${display}$2`);
+  out = out.replace(/(<meta\s+property="og:title"\s+content=")[^"]*(")/i, `$1${titleText}$2`);
+  out = out.replace(/(<meta\s+property="og:description"\s+content=")[^"]*(")/i, `$1${tagline}$2`);
+  out = out.replace(/(<meta\s+property="og:url"\s+content=")[^"]*(")/i, `$1${url}$2`);
+  out = out.replace(/(<link\s+rel="canonical"\s+href=")[^"]*(")/i, `$1${url}$2`);
+  out = out.replace(/(<meta\s+name="twitter:title"\s+content=")[^"]*(")/i, `$1${titleText}$2`);
+  out = out.replace(/(<meta\s+name="twitter:description"\s+content=")[^"]*(")/i, `$1${tagline}$2`);
+  out = out.replace(/(<meta\s+name="apple-mobile-web-app-title"\s+content=")[^"]*(")/i, `$1${display}$2`);
+  out = out.replace(/(<meta\s+name="theme-color"\s+content=")[^"]*(")/i, `$1${themeColor}$2`);
+  out = out.replace(/<script\s+type="application\/ld\+json">([\s\S]*?)<\/script>/i, (match, rawJson) => {
+    try {
+      const data = JSON.parse(rawJson);
+      data.name = resolved.displayName;
+      data.url = resolved.domain ? `https://${resolved.domain}/` : data.url;
+      data.description = resolved.tagline;
+      return `<script type="application/ld+json">\n      ${JSON.stringify(data)}\n    </script>`;
+    } catch {
+      return match;
+    }
+  });
+  return out;
 }

@@ -24,6 +24,7 @@ import { syncPluginCapabilities } from './plugin-capability-store.mjs';
 import { pluginActivation } from './plugin-state.mjs';
 import { CLI_QUICK_REFERENCE } from './cli-quick-reference.mjs';
 import { stripLegacySkillInjection } from './skill-optimizer.mjs';
+import { DEFAULT_BRAND, resolveCliBrand } from './brand-identity.mjs';
 export { replaceFirstManagedInjectionBlock } from './skill-optimizer.mjs';
 
 // Long-lived processes (server, daemon, vault watcher) import this module once.
@@ -124,8 +125,14 @@ function generateCanvas(nodes, vaultDir) {
   atomicWrite(canvasPath, JSON.stringify({ nodes: canvasNodes, edges: canvasEdges }, null, 2));
 }
 
+const DIRECTIVES_BEGIN_PREFIX = '<!-- BEGIN INJECTED ACTIVE DIRECTIVES:';
 const DIRECTIVES_BEGIN = '<!-- BEGIN INJECTED ACTIVE DIRECTIVES: do not edit by hand; rebuilt by total-recall surface -->';
 const DIRECTIVES_END = '<!-- END INJECTED ACTIVE DIRECTIVES -->';
+
+export function buildDirectivesBegin(brand = DEFAULT_BRAND) {
+  const cli = brand?.cliCommand || DEFAULT_BRAND.cliCommand;
+  return `${DIRECTIVES_BEGIN_PREFIX} do not edit by hand; rebuilt by ${cli} surface -->`;
+}
 
 function extractRuleContent(filePath) {
   if (!fs.existsSync(filePath)) return '';
@@ -349,17 +356,19 @@ export function readContextBudget(skillsDir) {
 export { legacyRuleContributions } from './rule-source.mjs';
 import { legacyRuleContributions } from './rule-source.mjs';
 
-export function buildInstalledPluginsSummary(projectRoot = process.cwd()) {
+export function buildInstalledPluginsSummary(projectRoot = process.cwd(), brand = DEFAULT_BRAND) {
   try {
+    const cli = brand?.cliCommand || DEFAULT_BRAND.cliCommand;
+    const displayName = brand?.displayName || DEFAULT_BRAND.displayName;
     const plugins = discoverPlugins(projectRoot).filter((p) => p.valid);
     if (!plugins.length) return '';
     const lines = [
       '## Mandatory Plugin Enforcement Table (Installed Plugins)\n',
-      'All tasks within these domains MUST use their owning Total Recall plugin CLI (`total-recall <namespace>`). Hand-rolling curl, ad-hoc scripts, raw bash, direct ssh, or manual file edits to bypass these plugins is a strict protocol violation. Discover operations with `total-recall plugin library --json` or run `total-recall <namespace> --help`.\n',
-      'Namespaces below run as `total-recall <namespace> [command]`; declarations do not prove provider readiness.\n'
+      `All tasks within these domains MUST use their owning ${displayName} plugin CLI (\`${cli} <namespace>\`). Hand-rolling curl, ad-hoc scripts, raw bash, direct ssh, or manual file edits to bypass these plugins is a strict protocol violation. Discover operations with \`${cli} plugin library --json\` or run \`${cli} <namespace> --help\`.\n`,
+      `Namespaces below run as \`${cli} <namespace> [command]\`; declarations do not prove provider readiness.\n`
     ];
     if (plugins.some(plugin => plugin.id === 'composable-cli')) {
-      lines.push('Composed commands: run `total-recall composable-cli library --json` or `total-recall <command> --help`.\n');
+      lines.push(`Composed commands: run \`${cli} composable-cli library --json\` or \`${cli} <command> --help\`.\n`);
     }
     for (const p of plugins) {
       const cmd = p.manifest.cli?.command || p.id;
@@ -368,7 +377,7 @@ export function buildInstalledPluginsSummary(projectRoot = process.cwd()) {
       // than adding to it, so routing costs almost no extra tokens.
       const tasks = (p.manifest.gate?.tasks || []).filter((task) => typeof task === 'string' && task.trim());
       const summary = tasks.length ? `${tasks.join('; ')}.` : (p.manifest.description || 'Plugin capability').replace(/\s+/g, ' ').trim();
-      lines.push(`- **${p.id}** v${p.manifest.version || 'unknown'} · ${state} · \`total-recall ${cmd}\`: ${summary}`);
+      lines.push(`- **${p.id}** v${p.manifest.version || 'unknown'} · ${state} · \`${cli} ${cmd}\`: ${summary}`);
     }
     return lines.join('\n') + '\n';
   } catch {
@@ -389,9 +398,14 @@ export function selectTier1Rules(rules = []) {
     Number(r.importance) >= 5 || (Array.isArray(r.tags) && r.tags.includes('tier:1')));
 }
 
-const STARTUP_ROUTING = `**Metaharness task routing.** Main Chat stays with the user and owns the plan and its dependencies. For every job submission, use \`total-recall meta-harness orchestrate "<task>" --execute --json\`. Send one coherent task brief with its context and constraints, without harness or model pins. Decision selects the harness and model from available evidence. Watch and manage jobs, and check their evidence. Manage PRs and landing branches through checks, review, fixes, and authorized landing. Verify and report closure. A Metaharness worker executes its assignment directly to avoid recursive dispatch.
+export function buildStartupRouting(brand = DEFAULT_BRAND) {
+  const cli = brand?.cliCommand || DEFAULT_BRAND.cliCommand;
+  return `**Metaharness task routing.** Main Chat stays with the user and owns the plan and its dependencies. For every job submission, use \`${cli} meta-harness orchestrate "<task>" --execute --json\`. Send one coherent task brief with its context and constraints, without harness or model pins. Decision selects the harness and model from available evidence. Watch and manage jobs, and check their evidence. Manage PRs and landing branches through checks, review, fixes, and authorized landing. Verify and report closure. A Metaharness worker executes its assignment directly to avoid recursive dispatch.
 
-**Lesson Review & flagging.** Whenever you find a problem, run \`total-recall flag "<problem and evidence>" [--fix "<suggested fix>"]\` from the owning registered repository checkout. The CLI records that checkout path so the follow-up can run after a temporary worktree is removed. The Lesson Review follow-up queue sends the problem to Metaharness for investigation and repair.`;
+**Lesson Review & flagging.** Whenever you find a problem, run \`${cli} flag "<problem and evidence>" [--fix "<suggested fix>"]\` from the owning registered repository checkout. The CLI records that checkout path so the follow-up can run after a temporary worktree is removed. The Lesson Review follow-up queue sends the problem to Metaharness for investigation and repair.`;
+}
+
+const STARTUP_ROUTING = buildStartupRouting(DEFAULT_BRAND);
 
 export async function buildRulesBlock(skillsDir, nodes = [], {
   consumer = 'ide', derivedDir, vaultDir, projectRoot, actions = [], bootstrap = false, total,
@@ -461,49 +475,49 @@ ${STARTUP_ROUTING}
   return result.context;
 }
 
-function injectDirectives(fileContent, rulesBlock) {
-  const beginIdx = fileContent.indexOf(DIRECTIVES_BEGIN);
+function injectDirectives(fileContent, rulesBlock, brand = DEFAULT_BRAND) {
+  const beginIdx = fileContent.indexOf(DIRECTIVES_BEGIN_PREFIX);
   const endIdx = fileContent.indexOf(DIRECTIVES_END);
   
   if (beginIdx !== -1 && endIdx !== -1 && endIdx > beginIdx) {
     const authored = fileContent.slice(0, beginIdx) + fileContent.slice(endIdx + DIRECTIVES_END.length);
-    return prependDirectives(authored, rulesBlock);
+    return prependDirectives(authored, rulesBlock, brand);
   }
   
   // The managed block carries the start-here instructions; authored text stays as written.
-  return prependDirectives(fileContent.trimEnd(), rulesBlock);
+  return prependDirectives(fileContent.trimEnd(), rulesBlock, brand);
 }
 
-function prependDirectives(authored, rulesBlock) {
+function prependDirectives(authored, rulesBlock, brand = DEFAULT_BRAND) {
   // YAML metadata must remain first for clients that parse .mdc frontmatter.
   const frontmatter = authored.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n/);
   const prefix = frontmatter?.[0] || '';
   const body = authored.slice(prefix.length).trim();
-  return `${prefix}${DIRECTIVES_BEGIN}\n${rulesBlock}\n${DIRECTIVES_END}\n\n${body}\n`;
+  return `${prefix}${buildDirectivesBegin(brand)}\n${rulesBlock}\n${DIRECTIVES_END}\n\n${body}\n`;
 }
 
 /**
  * Write or update a platform instruction shim with the pointer and active rules.
  */
 /**
- * The whole managed part of every client entry file (ON-DEMAND-CONTEXT-01). It is static: no rule
- * bodies, CLI list, plugin table or command list, so a rule or plugin change rewrites no repository.
- * The rules for a task are compiled when the agent acknowledges preflight, and commands are looked
- * up when needed.
+ * Build the managed entry block for every client entry file parameterized by BrandIdentity.
  */
-export const ENTRY_BLOCK = `# Total Recall: start here
+export function buildEntryBlock(brand = DEFAULT_BRAND) {
+  const displayName = brand?.displayName || DEFAULT_BRAND.displayName;
+  const cli = brand?.cliCommand || DEFAULT_BRAND.cliCommand;
+  return `# ${displayName}: start here
 
-**CLI-first execution.** Use the Total Recall CLI for operations. Register new scripts and reusable command sequences with \`total-recall composable-cli create\`; schedule recurring work with \`total-recall automations\`.
+**CLI-first execution.** Use the ${displayName} CLI for operations. Register new scripts and reusable command sequences with \`${cli} composable-cli create\`; schedule recurring work with \`${cli} automations\`.
 
-This repository uses Total Recall. Its rules are compiled for your task when you acknowledge preflight.
+This repository uses ${displayName}. Its rules are compiled for your task when you acknowledge preflight.
 
 ## The preflight hook
 
-A harness hook runs \`total-recall preflight gate --harness <id>\` before your tool calls and may **block** a tool. A block enforces a rule; it is never a broken tool. It gates:
+A harness hook runs \`${cli} preflight gate --harness <id>\` before your tool calls and may **block** a tool. A block enforces a rule; it is never a broken tool. It gates:
 
-1. **The receipt.** Run \`total-recall tr-preflight --ack --task "<task>" --action read,edit,test\` and read everything it prints — the capsule is the rules for this task. Until the session has acknowledged, working tools are denied; reads, plain Total Recall commands and the preflight/context/rules commands stay open so you can repair it.
+1. **The receipt.** Run \`${cli} tr-preflight --ack --task "<task>" --action read,edit,test\` and read everything it prints — the capsule is the rules for this task. Until the session has acknowledged, working tools are denied; reads, plain ${displayName} commands and the preflight/context/rules commands stay open so you can repair it.
 2. **The named task.** An acknowledgment is for the task you named. A new user instruction, a changed action or repository, or compaction voids it — acknowledge again for the new task.
-3. **The rules and skills.** The capsule is this task's rules; read all of it. A skill whose rules this session has not received blocks its command until you run \`total-recall context --skill <id>\`.
+3. **The rules and skills.** The capsule is this task's rules; read all of it. A skill whose rules this session has not received blocks its command until you run \`${cli} context --skill <id>\`.
 4. **The project documents.** Editing a file is denied until the session has read the owning project's documents — \`docs/projects/<state>/<PROJECT>/\` AUDIT, PRD, ARCHITECTURE, DEVELOPMENT_PLAN and PROJECT_TRACKER. Reading one of them satisfies it. A commit is refused when code changes but those documents do not.
 
 When a tool is denied, the reason names the cause and the exact command: run that command, do not retry the blocked tool. A warning does not block; it states a fact about the call. A receipt lasts 30 minutes, per session and per repository. The gate never locks you out of repair.
@@ -512,32 +526,37 @@ When a tool is denied, the reason names the cause and the exact command: run tha
 
 The gate refuses raw shell verbs that an owner already covers and names the owning command instead: \`grep\`/\`rg\`/\`ag\`, \`cat\`, \`ls\`, \`find\`, \`sed\`, \`awk\`, \`npx\`/\`npm\`/\`pnpm\`, \`git grep\`, \`ssh\`/\`scp\`/\`gh\`, and inline interpreter scripts (\`node -e\`, \`python3 -c\`). Use the owner.
 
-- **Exact search of tracked files:** \`total-recall fs grep "<text>" [paths]\`. Run it as its own command. Do not pipe, chain or redirect it: no \`| head\`, no \`2>&1\`, no \`;\`, no \`&&\`, no \`>\`. An agent that pipes it is refused the whole line and must remove the pipe and rerun it alone.
-- **A \`cd <dir> &&\` prefix is allowed** on the owner search: \`cd <dir> && total-recall fs grep "<text>" [paths]\`. A pipe or redirect after it is still refused.
-- **The \`git\` owner search** is \`total-recall git -c grep.fallbackToNoIndex=false grep … -e '<text>' -- [paths]\`, also standalone.
-- **Consult before sweeping:** a repository-wide text search needs a recent \`total-recall recall "<topic>" --local\` or \`total-recall openwiki hubs --json\` first.
-- **Check enforcement** with \`total-recall preflight status\`. An operator pause leaves hooks installed and allows calls. Keep following these rules during a pause.
+- **Exact search of tracked files:** \`${cli} fs grep "<text>" [paths]\`. Run it as its own command. Do not pipe, chain or redirect it: no \`| head\`, no \`2>&1\`, no \`;\`, no \`&&\`, no \`>\`. An agent that pipes it is refused the whole line and must remove the pipe and rerun it alone.
+- **A \`cd <dir> &&\` prefix is allowed** on the owner search: \`cd <dir> && ${cli} fs grep "<text>" [paths]\`. A pipe or redirect after it is still refused.
+- **The \`git\` owner search** is \`${cli} git -c grep.fallbackToNoIndex=false grep … -e '<text>' -- [paths]\`, also standalone.
+- **Consult before sweeping:** a repository-wide text search needs a recent \`${cli} recall "<topic>" --local\` or \`${cli} openwiki hubs --json\` first.
+- **Check enforcement** with \`${cli} preflight status\`. An operator pause leaves hooks installed and allows calls. Keep following these rules during a pause.
 
-## Use Total Recall and the owning plugins
+## Use ${displayName} and the owning plugins
 
-Total Recall is the working memory and the operation toolbox, not a lookup you do when stuck. Recall, remember and the owning CLIs are one loop, not three tools:
+${displayName} is the working memory and the operation toolbox, not a lookup you do when stuck. Recall, remember and the owning CLIs are one loop, not three tools:
 
-- **Recall before deciding:** \`total-recall recall "<topic>" --local\`, and \`total-recall openwiki search "<question>"\` / \`hubs --json\` for documentation. A repository sweep or text search without consulting first is refused.
-- **Remember what you learned:** when you learn a durable fact, a correction or a preference — about the repo, the machine, the user, or a tool — save it now with \`total-recall remember <category> "<content>"\` (fact, correction, preference, decision, pattern, anti-pattern, invariant, concept, lore) so the next session starts ahead. A correction to an existing rule goes through \`total-recall edit <slug>\`; supersede a replaced rule with \`--supersedes\`; delete what is wrong with \`total-recall forget\`. Never leave a lesson only in the transcript.
-- **Use the owner, never hand-roll:** first check the capability exists — \`total-recall --help\`, \`total-recall plugin library\`, \`total-recall <namespace> --help\`, \`total-recall help "<task>"\`. Then use it (git, mesh, auth secret, code-quality, project-manager, openwiki, csearch, composable-cli, automations). If the owner lacks the capability, add it there — do not write a script or raw command instead. Register a reusable sequence with \`total-recall composable-cli create\`.
-- **Trust verified facts over priors:** check \`total-recall verifiable-intelligence facts <query>\` (and the capsule's verified-facts block) before asserting a version, a configuration, or a behaviour — your training cutoff may be wrong, and the machine is not in it. A verified fact outranks a remembered prior; if the store contradicts your belief, use the store. Record what you verified with \`total-recall remember fact …\`.
+- **Recall before deciding:** \`${cli} recall "<topic>" --local\`, and \`${cli} openwiki search "<question>"\` / \`hubs --json\` for documentation. A repository sweep or text search without consulting first is refused.
+- **Remember what you learned:** when you learn a durable fact, a correction or a preference — about the repo, the machine, the user, or a tool — save it now with \`${cli} remember <category> "<content>"\` (fact, correction, preference, decision, pattern, anti-pattern, invariant, concept, lore) so the next session starts ahead. A correction to an existing rule goes through \`${cli} edit <slug>\`; supersede a replaced rule with \`--supersedes\`; delete what is wrong with \`${cli} forget\`. Never leave a lesson only in the transcript.
+- **Use the owner, never hand-roll:** first check the capability exists — \`${cli} --help\`, \`${cli} plugin library\`, \`${cli} <namespace> --help\`, \`${cli} help "<task>"\`. Then use it (git, mesh, auth secret, code-quality, project-manager, openwiki, csearch, composable-cli, automations). If the owner lacks the capability, add it there — do not write a script or raw command instead. Register a reusable sequence with \`${cli} composable-cli create\`.
+- **Trust verified facts over priors:** check \`${cli} verifiable-intelligence facts <query>\` (and the capsule's verified-facts block) before asserting a version, a configuration, or a behaviour — your training cutoff may be wrong, and the machine is not in it. A verified fact outranks a remembered prior; if the store contradicts your belief, use the store. Record what you verified with \`${cli} remember fact …\`.
 - Read the owning project's docs and tracker before editing (see the project-documents gate above), and record the change there as you work.
 - The capsule's "Commands for this task" and "Task knowledge" sections are partial hints, not the inventory: run \`--help\` and \`plugin library\` to discover.
 
-${STARTUP_ROUTING}`;
+${buildStartupRouting(brand)}`;
+}
 
-async function writeShim(shimPath, skillsDir, nodes = [], { vaultDir, derivedDir, force = false, pluginMap = '' } = {}) {
+export const ENTRY_BLOCK = buildEntryBlock(DEFAULT_BRAND);
+
+async function writeShim(shimPath, skillsDir, nodes = [], { vaultDir, derivedDir, force = false, pluginMap = '', brand = DEFAULT_BRAND } = {}) {
   const shimDir = path.dirname(shimPath);
-  const rulesBlock = pluginMap ? `${ENTRY_BLOCK}\n\n${pluginMap}` : ENTRY_BLOCK;
+  const entryBlock = buildEntryBlock(brand);
+  const rulesBlock = pluginMap ? `${entryBlock}\n\n${pluginMap}` : entryBlock;
+  const displayName = brand?.displayName || DEFAULT_BRAND.displayName;
   const mdcHeader = shimPath.endsWith('.mdc')
-    ? '---\ndescription: "Total Recall — start here."\nglobs:\nalwaysApply: true\n---\n\n'
+    ? `---\ndescription: "${displayName} — start here."\nglobs:\nalwaysApply: true\n---\n\n`
     : '';
-  const fullContent = prependDirectives(mdcHeader, rulesBlock);
+  const fullContent = prependDirectives(mdcHeader, rulesBlock, brand);
 
   try {
     const normShim = path.normalize(shimPath);
@@ -574,12 +593,12 @@ async function writeShim(shimPath, skillsDir, nodes = [], { vaultDir, derivedDir
         if (!fs.statSync(target).isFile()) throw new Error('Linked instruction target must be a regular file');
         // Preserve both the link and authored target text; replace only our block.
         const raw = fs.readFileSync(target, 'utf8');
-        writeVerifiedSurface(target, injectDirectives(raw, rulesBlock));
+        writeVerifiedSurface(target, injectDirectives(raw, rulesBlock, brand));
         return true;
       } else {
         const raw = fs.readFileSync(shimPath, 'utf8');
         const cleaned = stripLegacySkillInjection(raw, { strict: false });
-        const updated = injectDirectives(cleaned, rulesBlock);
+        const updated = injectDirectives(cleaned, rulesBlock, brand);
         writeVerifiedSurface(shimPath, updated);
         return true;
       }
@@ -742,8 +761,9 @@ async function compilePointers(instructionsFile, skillsDir, nodes = [], { vaultD
   // It is not repeated into each repository's entry files.
   const isGlobalSurface = skillsDir && path.basename(path.dirname(skillsDir)) === '.agent' &&
     path.resolve(skillsDir) === path.join(os.homedir(), '.agent', 'skills');
-  const pluginMap = isGlobalSurface ? buildInstalledPluginsSummary(path.dirname(path.dirname(path.resolve(skillsDir)))) : '';
-  for (const file of files) await writeShim(file, skillsDir, nodes, { vaultDir, derivedDir, force, pluginMap });
+  const brand = resolveCliBrand({ vaultDir });
+  const pluginMap = isGlobalSurface ? buildInstalledPluginsSummary(path.dirname(path.dirname(path.resolve(skillsDir))), brand) : '';
+  for (const file of files) await writeShim(file, skillsDir, nodes, { vaultDir, derivedDir, force, pluginMap, brand });
   
   return files.length;
 }
@@ -821,7 +841,13 @@ export async function compileSurface({
   const files = instructionFiles(instructionsFile, skillsDir);
   const surfaceDir = path.dirname(instructionsFile);
   const artifactsFile = path.join(derivedDir, 'surface-artifacts.json');
-  const inputsHash = crypto.createHash('sha256').update(ENTRY_BLOCK).update(JSON.stringify(files.map(file => path.relative(surfaceDir, file)))).digest('hex');
+  const activeBrand = resolveCliBrand({ vaultDir });
+  const activeEntryBlock = buildEntryBlock(activeBrand);
+  const inputsHash = crypto.createHash('sha256')
+    .update(activeEntryBlock)
+    .update(JSON.stringify({ id: activeBrand.id, displayName: activeBrand.displayName, cliCommand: activeBrand.cliCommand }))
+    .update(JSON.stringify(files.map(file => path.relative(surfaceDir, file))))
+    .digest('hex');
   const stored = file => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : null);
   const entryCurrent = !force && stored(inputsHashFile) === inputsHash && instructionArtifactsMatch(files, surfaceDir, artifactsFile);
   const vaultCurrent = !force && stored(hashFile) === currentHash;

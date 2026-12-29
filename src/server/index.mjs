@@ -471,7 +471,27 @@ const dashboardBundle = watchDashboardBundle({
 });
 dashboardBundle.check();
 
-app.use(express.static(frontendDist));
+const {
+  readBrandIdentity: readRuntimeBrand,
+  renderManifestForBrand,
+  injectBrandIntoHtml,
+} = await import('../core/brand-identity.mjs');
+
+app.get('/manifest.json', (_req, res) => {
+  try {
+    const manifestFile = path.join(frontendDist, 'manifest.json');
+    const baseManifest = fs.existsSync(manifestFile)
+      ? JSON.parse(fs.readFileSync(manifestFile, 'utf8'))
+      : { name: 'Present', short_name: 'Present', start_url: '/', display: 'standalone' };
+    const { brand } = readRuntimeBrand(configVaultDir);
+    res.setHeader('Cache-Control', 'no-cache');
+    res.json(renderManifestForBrand(baseManifest, brand));
+  } catch {
+    res.sendFile('manifest.json', { root: frontendDist });
+  }
+});
+
+app.use(express.static(frontendDist, { index: false }));
 
 // ─── Built-in Chat UI (/chat) ────────────────────────────────────────────────────
 // Self-contained, no build step required. Works immediately after `npx total-recall start`.
@@ -808,13 +828,24 @@ app.get('/chat', requireAuth, (req, res) => {
 </html>`);
 });
 
-// SPA fallback — serve index.html for all unmatched routes
+// SPA fallback — serve index.html with runtime brand metadata injected
 app.get(/^(.*)$/, (req, res) => {
+  const indexPath = path.join(frontendDist, 'index.html');
+  try {
+    if (fs.existsSync(indexPath)) {
+      const rawHtml = fs.readFileSync(indexPath, 'utf8');
+      const { brand } = readRuntimeBrand(configVaultDir);
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      return res.send(injectBrandIntoHtml(rawHtml, brand));
+    }
+  } catch { /* fall through to sendFile / JSON status */ }
   res.sendFile('index.html', { root: frontendDist }, (err) => {
     if (err) {
+      const { brand } = readRuntimeBrand(configVaultDir);
       // Frontend not built yet — return a helpful message
       res.status(200).json({
-        message: 'Total Recall Brain is running.',
+        message: `${brand.displayName} is running.`,
         endpoints: {
           api: 'POST /v1/chat/completions',
           memory: 'GET /api/memory',

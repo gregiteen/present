@@ -62,6 +62,7 @@ export const CLI_COMMANDS = {
   'project-id': 'project-id.mjs',
   api:      'api.mjs',
   brief:    'brief.mjs',
+  brand:    'brand.mjs',
   group:    'group.mjs',
   groups:   'group.mjs',
   help:     'help.mjs',

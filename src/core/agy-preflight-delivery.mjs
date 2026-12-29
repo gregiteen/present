@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { changedTaskSkills } from './task-skills.mjs';
 import { currentRuleRevision } from './rule-source.mjs';
+import { resolveCliBrand } from './brand-identity.mjs';
 import {
   lastPromptMs, markSessionAck, markSessionAckPending, receiptPath,
   recordCapsuleDelivery, recordSkillRuleDelivery, sessionKey, skillHashes, touchProjectDocs,
@@ -98,11 +99,13 @@ export function clearAgyDelivery(session, { home = os.homedir(), now = Date.now(
   }
 }
 
-export function formatAgyPart(chunk, part, totalParts, complete) {
-  const header = `Total Recall preflight capsule — part ${part} of ${totalParts}`;
+export function formatAgyPart(chunk, part, totalParts, complete, brand = resolveCliBrand()) {
+  const displayName = brand?.displayName || 'Present';
+  const cli = brand?.cliCommand || 'present';
+  const header = `${displayName} preflight capsule — part ${part} of ${totalParts}`;
   const footer = complete
     ? `--- END PART ${part} OF ${totalParts} ---\n✔ tr-preflight complete — all ${totalParts} parts delivered; preflight standing is now active.`
-    : `--- END PART ${part} OF ${totalParts} ---\nDo not run other tools yet (parts ${part + 1}..${totalParts} unread). Read the next part with:\n  total-recall tr-preflight --ack --part ${part + 1}`;
+    : `--- END PART ${part} OF ${totalParts} ---\nDo not run other tools yet (parts ${part + 1}..${totalParts} unread). Read the next part with:\n  ${cli} tr-preflight --ack --part ${part + 1}`;
   return `${header}\n\n${chunk}\n\n${footer}`;
 }
 

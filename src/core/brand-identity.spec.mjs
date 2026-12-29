@@ -5,13 +5,23 @@ import path from 'node:path';
 import {
   BRAND_VFS_PATH,
   DEFAULT_BRAND,
+  brandBinNames,
+  buildAckCommand,
+  injectBrandIntoHtml,
+  interpolateBrandText,
   isSafeAssetUrl,
   readBrandIdentity,
+  renderManifestForBrand,
   resetBrandIdentity,
   resolveCliBrand,
   validateBrandOverride,
   writeBrandIdentity,
 } from './brand-identity.mjs';
+import { decide } from './preflight-gate.mjs';
+import { formatAgyPart } from './agy-preflight-delivery.mjs';
+import { buildDirectivesBegin, buildEntryBlock } from './surface.mjs';
+import { renderRule } from './context-policy.mjs';
+import { buildPreflightNotice } from './context-compiler.mjs';
 
 describe('Runtime SSSS brand identity override (PR-LAUNCH-02)', () => {
   let tmpRoot;
@@ -135,5 +145,99 @@ describe('Runtime SSSS brand identity override (PR-LAUNCH-02)', () => {
 
     const envOverride = resolveCliBrand({ vaultDir: vaultA, argv1: '/usr/local/bin/present', env: { PRESENT_CLI_NAME: 'atlas' } });
     expect(envOverride.cliCommand).toBe('atlas');
+  });
+
+  it('propagates custom brand identity across gate, surfaces, rules, notices, manifest, and HTML', () => {
+    const brand = {
+      id: 'acme',
+      wordmark: 'acme',
+      displayName: 'Acme Memory',
+      assistantName: 'Acme',
+      homeName: 'Acme Hub',
+      domain: 'memory.acme.example',
+      cliCommand: 'acme',
+      tagline: 'Fast "shared" memory <core>',
+      assets: {
+        lockupDark: '/brand/acme-lockup-dark.svg',
+        lockupLight: '/brand/acme-lockup-light.svg',
+        markDark: '/brand/acme-mark-dark.svg',
+        markLight: '/brand/acme-mark-light.svg',
+      },
+      theme: {
+        surfaceLight: '#ffffff',
+        surfaceDark: '#12121a',
+        inkLight: '#111113',
+        inkDark: '#f4f4f5',
+        borderLight: '#e2e8f0',
+        borderDark: '#27272a',
+      },
+    };
+
+    expect(brandBinNames(brand).has('acme')).toBe(true);
+    expect(buildAckCommand(brand)).toBe('acme tr-preflight --ack --task "<task>" --action read,edit,test');
+
+    // Preflight gate admits custom CLI alias for ack and fs grep
+    expect(decide({ tool: 'shell', command: 'acme tr-preflight --ack --task "work" --action read' }, {
+      brand,
+      check: () => ({ ok: false, problems: ['none'] }),
+    }).decision).toBe('allow');
+    expect(decide({ tool: 'shell', command: 'acme fs grep needle src' }, {
+      brand,
+      check: () => ({ ok: true, problems: [] }),
+      recentConsult: () => true,
+    }).decision).toBe('allow');
+
+    // Surface entry block and directives header use custom brand
+    expect(buildDirectivesBegin(brand)).toContain('rebuilt by acme surface');
+    const entry = buildEntryBlock(brand);
+    expect(entry).toContain('# Acme Memory: start here');
+    expect(entry).toContain('`acme fs grep "<text>" [paths]`');
+
+    // Paged capsule and preflight notice use custom brand
+    const part = formatAgyPart('body', 1, 2, false, brand);
+    expect(part).toContain('Acme Memory preflight capsule — part 1 of 2');
+    expect(part).toContain('acme tr-preflight --ack --part 2');
+    expect(buildPreflightNotice(brand)).toContain('acme tr-preflight --ack');
+
+    // Rule token interpolation preserves non-brand placeholders
+    expect(interpolateBrandText('Use {{brand.displayName}} via {{brand.cliCommand}} ({{brand.homeName}}) and {{other}}', brand))
+      .toBe('Use Acme Memory via acme (Acme Hub) and {{other}}');
+    expect(renderRule({ slug: 'r1', title: '{{brand.displayName}} rule', body: 'Run `{{brand.cliCommand}} help`.' }, '##', brand))
+      .toContain('Run `acme help`.');
+
+    // Manifest and HTML runtime injection
+    const manifest = renderManifestForBrand({
+      name: 'Present',
+      short_name: 'Present',
+      icons: [
+        { src: '/brand/present-mark-dark.svg', type: 'image/svg+xml' },
+        { src: '/brand/present-mark-light.svg', type: 'image/svg+xml' },
+      ],
+    }, brand);
+    expect(manifest.name).toBe('Acme Memory');
+    expect(manifest.short_name).toBe('Acme Memory');
+    expect(manifest.theme_color).toBe('#12121a');
+    expect(manifest.icons[0].src).toBe('/brand/acme-mark-dark.svg');
+
+    const html = `<html><head>
+      <title>Present</title>
+      <meta name="description" content="old" />
+      <link rel="canonical" href="https://present.gregiteen.xyz/" />
+      <meta property="og:site_name" content="Present" />
+      <meta property="og:title" content="Present" />
+      <meta property="og:description" content="old" />
+      <meta property="og:url" content="https://present.gregiteen.xyz/" />
+      <meta name="twitter:title" content="Present" />
+      <meta name="twitter:description" content="old" />
+      <meta name="apple-mobile-web-app-title" content="Present" />
+      <meta name="theme-color" content="#09090b" />
+      <script type="application/ld+json">{"name":"Present","url":"https://present.gregiteen.xyz/","description":"old"}</script>
+    </head></html>`;
+    const injected = injectBrandIntoHtml(html, brand);
+    expect(injected).toContain('<title>Acme Memory</title>');
+    expect(injected).toContain('content="Fast &quot;shared&quot; memory &lt;core&gt;"');
+    expect(injected).toContain('href="https://memory.acme.example/"');
+    expect(injected).toContain('content="#12121a"');
+    expect(injected).toContain('"name":"Acme Memory"');
   });
 });

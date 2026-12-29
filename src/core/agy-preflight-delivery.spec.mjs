@@ -74,7 +74,7 @@ describe('Antigravity fail-closed paged preflight delivery', () => {
     expect(staged.part).toBe(1);
     expect(staged.totalParts).toBeGreaterThanOrEqual(3);
     expect(Buffer.byteLength(staged.text, 'utf8')).toBeLessThan(9000);
-    expect(staged.text).toContain('total-recall tr-preflight --ack --part 2');
+    expect(staged.text).toContain('present tr-preflight --ack --part 2');
 
     // Fail-closed: no receipt and no session standing while parts are unread.
     expect(checkReceipt(root, opts).ok).toBe(false);

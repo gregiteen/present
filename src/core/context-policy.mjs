@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { interpolateBrandText, resolveCliBrand } from './brand-identity.mjs';
 
 export const RULE_CATEGORIES = new Set(['invariants', 'preferences', 'anti-patterns']);
 export const CONTEXT_ACTIONS = new Set(['read', 'edit', 'test', 'build', 'publish', 'deploy', 'secrets', 'network', 'memory', 'skills', 'project']);
@@ -36,9 +37,11 @@ export function currentConciseReview(node) {
   return null;
 }
 
-export function renderRule(node, heading = '##') {
+export function renderRule(node, heading = '##', brand = null) {
   const review = currentConciseReview(node);
-  return review?.verdict === 'verified' ? `[${node.slug}] ${review.directive.trim()}` : originalRuleText(node, heading);
+  const rendered = review?.verdict === 'verified' ? `[${node.slug}] ${review.directive.trim()}` : originalRuleText(node, heading);
+  if (!rendered.includes('{{brand.')) return rendered;
+  return interpolateBrandText(rendered, brand || resolveCliBrand());
 }
 
 export function curatedRules(nodes, now = Date.now()) {

@@ -50,6 +50,7 @@ import { fileURLToPath } from 'node:url';
 import { DEFAULT_GATE_MODE } from './gate-mode.mjs';
 import { ACK_COMMAND } from './preflight-receipt.mjs';
 import { resolveRegisteredRepoRoot } from './brain-registry.mjs';
+import { brandBinNames, buildAckCommand, resolveCliBrand } from './brand-identity.mjs';
 
 export const TOOL_CLASSES = ['shell', 'read', 'write', 'search', 'web', 'mcp', 'agent', 'browser', 'meta', 'ui', 'other'];
 /**
@@ -67,7 +68,23 @@ export const GATE_PACKAGE = path.resolve(path.dirname(fileURLToPath(import.meta.
 
 const SKILL_PATH = /\/\.(agent|claude)\/skills\//;
 const CLI_BIN_NAMES = new Set(['total-recall', 'present', 'prsnt']);
-const SATISFYING = /^(?:cd[ \t]+[^\s;&|`<>$()]+[ \t]*&&\s*|env[ \t]+-C[ \t]+[^\s;&|`<>$()]+[ \t]+)?(npx[ \t]+)?(total-recall|present|prsnt|node[ \t]+[^\s;&|`<>$()]*bin\/(?:total-recall|present)\.mjs)[ \t]+(tr-preflight|preflight|context|compact|recall|rules|help|--help)([ \t]+[^;&|`<>$()\n]*)?$/;
+
+function cliNamePattern(binNames = CLI_BIN_NAMES) {
+  const escaped = [...binNames].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return `(?:${escaped.join('|')})`;
+}
+
+function buildSatisfyingRegex(binNames = CLI_BIN_NAMES) {
+  const bins = cliNamePattern(binNames);
+  return new RegExp(`^(?:cd[ \\t]+[^\\s;&|\`<>$()]+[ \\t]*&&\\s*|env[ \\t]+-C[ \\t]+[^\\s;&|\`<>$()]+[ \\t]+)?(npx[ \\t]+)?(${bins}|node[ \\t]+[^\\s;&|\`<>$()]*bin\\/(?:total-recall|present)\\.mjs)[ \\t]+(tr-preflight|preflight|context|compact|recall|rules|help|--help)([ \\t]+[^;&|\`<>$()\\n]*)?$`);
+}
+
+function buildPlainTrRegex(binNames = CLI_BIN_NAMES) {
+  const bins = cliNamePattern(binNames);
+  return new RegExp(`^(?:cd\\s+\\S+\\s*&&\\s*|env\\s+-C\\s+\\S+\\s+)?(npx\\s+)?(${bins}|node\\s+\\S*bin\\/(?:total-recall|present)\\.mjs)\\s`);
+}
+
+const SATISFYING = buildSatisfyingRegex(CLI_BIN_NAMES);
 const LIVE_IN_DOUBLE_QUOTES = /\$\(|\$\{(?!\w+\})|`/;
 
 /**
@@ -105,17 +122,19 @@ function blankLiterals(command, liveInDoubleQuotes = LIVE_IN_DOUBLE_QUOTES) {
   return out;
 }
 
-/** True when the whole command is one plain Total Recall invocation that satisfies or repairs the gate. */
-export function isSatisfyingCommand(command) {
-  return SATISFYING.test(blankLiterals(String(command || '').trim()));
+/** True when the whole command is one plain CLI invocation that satisfies or repairs the gate. */
+export function isSatisfyingCommand(command, binNames = CLI_BIN_NAMES) {
+  const re = binNames === CLI_BIN_NAMES ? SATISFYING : buildSatisfyingRegex(binNames);
+  return re.test(blankLiterals(String(command || '').trim()));
 }
 
-const PLAIN_TR = /^(?:cd\s+\S+\s*&&\s*|env\s+-C\s+\S+\s+)?(npx\s+)?(total-recall|present|prsnt|node\s+\S*bin\/(?:total-recall|present)\.mjs)\s/;
+const PLAIN_TR = buildPlainTrRegex(CLI_BIN_NAMES);
 
-/** One Total Recall command with nothing chained after it. Quoted arguments may hold anything. */
-export function isPlainTotalRecall(command) {
+/** One CLI command with nothing chained after it. Quoted arguments may hold anything. */
+export function isPlainTotalRecall(command, binNames = CLI_BIN_NAMES) {
   const text = String(command || '').trim();
-  return PLAIN_TR.test(text) && !/[;&|`\n<>]|\$\(/.test(runnableText(text).replace(PLAIN_TR, ''));
+  const re = binNames === CLI_BIN_NAMES ? PLAIN_TR : buildPlainTrRegex(binNames);
+  return re.test(text) && !/[;&|`\n<>]|\$\(/.test(runnableText(text).replace(re, ''));
 }
 
 /** The harness's session id from a raw hook payload, or null when it sends none. */
@@ -141,9 +160,10 @@ export function isSubagentPayload(payload) {
 }
 
 /** True when the command is one plain acknowledgement, whatever its quoted task says. */
-export function isAckCommand(command) {
-  return isSatisfyingCommand(command)
-    && /(?:total-recall|present|prsnt)(?:\.mjs)?[ \t]+(?:tr-preflight|preflight)[ \t]+(?:--ack|ack)(?:[ \t]|$)/.test(blankLiterals(String(command || '').trim()));
+export function isAckCommand(command, binNames = CLI_BIN_NAMES) {
+  const bins = cliNamePattern(binNames);
+  return isSatisfyingCommand(command, binNames)
+    && new RegExp(`(?:${bins})(?:\\.mjs)?[ \\t]+(?:tr-preflight|preflight)[ \\t]+(?:--ack|ack)(?:[ \\t]|$)`).test(blankLiterals(String(command || '').trim()));
 }
 
 export function isAckContinuation(command) {
@@ -151,16 +171,18 @@ export function isAckContinuation(command) {
 }
 
 /** The command that hands an agent the capsule, when it runs alone so all of its output arrives. */
-export function capsuleVerb(command) {
-  if (!isSatisfyingCommand(command)) return null;
-  if (isAckCommand(command)) return 'ack';
-  return /(?:total-recall|present|prsnt)(?:\.mjs)?[ \t]+context(?:[ \t]|$)/.test(blankLiterals(String(command || '').trim())) ? 'context' : null;
+export function capsuleVerb(command, binNames = CLI_BIN_NAMES) {
+  if (!isSatisfyingCommand(command, binNames)) return null;
+  if (isAckCommand(command, binNames)) return 'ack';
+  const bins = cliNamePattern(binNames);
+  return new RegExp(`(?:${bins})(?:\\.mjs)?[ \\t]+context(?:[ \\t]|$)`).test(blankLiterals(String(command || '').trim())) ? 'context' : null;
 }
 
 /** True when the command asks whether this agent may work, which it cannot answer unless the gate names the agent. */
-export function isCheckCommand(command) {
-  return isSatisfyingCommand(command)
-    && /(?:total-recall|present|prsnt)(?:\.mjs)?[ \t]+(?:tr-preflight|preflight)[ \t]+(?:--check|check)(?:[ \t]|$)/.test(blankLiterals(String(command || '').trim()));
+export function isCheckCommand(command, binNames = CLI_BIN_NAMES) {
+  const bins = cliNamePattern(binNames);
+  return isSatisfyingCommand(command, binNames)
+    && new RegExp(`(?:${bins})(?:\\.mjs)?[ \\t]+(?:tr-preflight|preflight)[ \\t]+(?:--check|check)(?:[ \\t]|$)`).test(blankLiterals(String(command || '').trim()));
 }
 
 /** The folder an acknowledgement applies to, from `--repo <name>` or a leading `cd`/`env -C`. */
@@ -206,11 +228,12 @@ const FS_GREP_STANDALONE_NOTE = `Run the owner search on its own line, with no \
  * The `cd <dir> &&` or `env -C <dir>` prefix that agents use to pick the repository is allowed,
  * exactly as `isPlainTotalRecall` allows it; nothing else may be chained before or after.
  */
-function isOwnerSearch(command) {
+function isOwnerSearch(command, binNames = CLI_BIN_NAMES) {
   const raw = String(command || '').trim();
   const prefix = /^(?:cd[ \t]+("[^"]*"|'[^']*'|[^\s;&|`<>$()]+)[ \t]*&&[ \t]*|env[ \t]+-C[ \t]+("[^"]*"|'[^']*'|[^\s;&|`<>$()]+)[ \t]+)/.exec(raw);
   const text = prefix ? raw.slice(prefix[0].length) : raw;
-  if (!/^(?:(?:npx[ \t]+)?(?:total-recall|present|prsnt)|node[ \t]+[^\s;&|`<>$()]*bin\/(?:total-recall|present)\.mjs)[ \t]+fs[ \t]+grep[ \t]+[^\n]+$/.test(text)) return false;
+  const bins = cliNamePattern(binNames);
+  if (!new RegExp(`^(?:(?:npx[ \\t]+)?${bins}|node[ \\t]+[^\\s;&|\`<>$()]*bin\\/(?:total-recall|present)\\.mjs)[ \\t]+fs[ \\t]+grep[ \\t]+[^\\n]+$`).test(text)) return false;
   // A redirect (`>`, `>>`, `<`) is a shell operator, not a word; shellCommands keeps it
   // inside a word, so check the raw text for any operator before trusting the parse.
   if (/[|&;`$()<>]/.test(blankLiterals(text))) return false;
@@ -219,23 +242,22 @@ function isOwnerSearch(command) {
   const words = commands[0].words;
   if (words.some(w => /[|&;`$]/.test(w))) return false;
   let i = 0;
-  if (words[i] === 'npx' && CLI_BIN_NAMES.has(words[i + 1])) i = 2;
-  else if (CLI_BIN_NAMES.has(words[i])) i = 1;
+  if (words[i] === 'npx' && binNames.has(words[i + 1])) i = 2;
+  else if (binNames.has(words[i])) i = 1;
   else if (words[i] === 'node' && /bin\/(?:total-recall|present)\.mjs$/.test(words[i + 1] || '')) i = 2;
   else return false;
   return words[i] === 'fs' && words[i + 1] === 'grep' && Boolean(words[i + 2]);
 }
 
 /**
- * True when the line is an owner search (`total-recall fs grep ...`) composed with extra
- * work — a pipe, redirect, `;`, `&&`, or a second command. `isOwnerSearch` refuses those on
- * purpose, because the composition can carry other work; the denial must say so, because the
- * printed usage reads as if the composition were fine.
+ * True when the line is an owner search composed with extra
+ * work — a pipe, redirect, `;`, `&&`, or a second command.
  */
-export function isComposedOwnerSearch(command) {
+export function isComposedOwnerSearch(command, binNames = CLI_BIN_NAMES) {
   const raw = String(command || '').trim();
-  if (isOwnerSearch(raw)) return false;
-  return /^(?:cd[ \t]+(?:"[^"]*"|'[^']*'|[^\s;&|`<>$()]+)[ \t]*&&[ \t]*|env[ \t]+-C[ \t]+(?:"[^"]*"|'[^']*'|[^\s;&|`<>$()]+)[ \t]+)?(?:total-recall|present|prsnt) fs grep[ \t]+\S/.test(raw);
+  if (isOwnerSearch(raw, binNames)) return false;
+  const bins = cliNamePattern(binNames);
+  return new RegExp(`^(?:cd[ \\t]+(?:"[^"]*"|'[^']*'|[^\\s;&|\`<>$()]+)[ \\t]*&&[ \\t]*|env[ \\t]+-C[ \\t]+(?:"[^"]*"|'[^']*'|[^\\s;&|\`<>$()]+)[ \\t]+)?${bins} fs grep[ \\t]+\\S`).test(raw);
 }
 
 // The usage the gate prints carries `<text>` and `[paths]` placeholders. They are literal text
@@ -243,15 +265,16 @@ export function isComposedOwnerSearch(command) {
 const TRACKED_SEARCH_PLACEHOLDERS = / -e '<text>' -- \[paths\]/g;
 
 /** Admit only a standalone, literal search of tracked files through the Git owner (with optional -C <repo>). */
-function isTrackedSearch(command) {
+function isTrackedSearch(command, binNames = CLI_BIN_NAMES) {
   const text = String(command || '').trim();
   const guarded = text.replace(TRACKED_SEARCH_PLACEHOLDERS, match => match.replace(/[^\w./ =:\t'-]/g, ''));
-  if (!/^(?:total-recall|present|prsnt) git (?:-C \S+ )?-c /.test(text) || !/^[\w./ =:\t'"-]+$/.test(blankLiterals(guarded, /[$`]/))) return false;
+  const bins = cliNamePattern(binNames);
+  if (!new RegExp(`^${bins} git (?:-C \\S+ )?-c `).test(text) || !/^[\w./ =:\t'"-]+$/.test(blankLiterals(guarded, /[$`]/))) return false;
   const commands = shellCommands(text);
   if (commands.length !== 1) return false;
   const prefix = TRACKED_SEARCH.split(' ');
   const { words } = commands[0];
-  const headNorm = CLI_BIN_NAMES.has(words[0]) ? ['total-recall', ...words.slice(1)] : words;
+  const headNorm = binNames.has(words[0]) ? ['total-recall', ...words.slice(1)] : words;
   const normalized = (headNorm[0] === 'total-recall' && headNorm[1] === 'git' && headNorm[2] === '-C' && headNorm[3])
     ? [headNorm[0], headNorm[1], ...headNorm.slice(4)]
     : headNorm;
@@ -953,10 +976,13 @@ export function controlPlaneWriteDenial(payload, cwd) {
 
 export function decide(call, deps) {
   try {
+    const activeBrand = deps?.brand || resolveCliBrand({ cwd: call?.cwd });
+    const binNames = brandBinNames(activeBrand);
+    const activeAckCommand = activeBrand?.override ? buildAckCommand(activeBrand) : ACK_COMMAND;
     // Adapters hand the call over in their own shape, and a harness may name the tool natively
     // ("bash") rather than by class. Normalize here, at the one point every adapter reaches, so a
     // shell command is never mistaken for an unknown tool: the shell exemptions below are what keep
-    // a plain Total Recall command reachable and stop the gate locking an agent out of a repository.
+    // a plain CLI command reachable and stop the gate locking an agent out of a repository.
     const raw = String(call?.tool || '').toLowerCase();
     const tool = TOOL_CLASSES.includes(call?.tool) ? call.tool : SHELLS.has(raw) ? 'shell' : 'other';
     if (tool === 'meta' || tool === 'ui') return allow(`class:${tool}`);
@@ -966,7 +992,7 @@ export function decide(call, deps) {
       // Persisted output of an allowed command is readable; each adapter names its host's paths (audit F-019).
       if ((deps.readablePaths || []).some((re) => re.test(target))) return allow('read:persisted-output');
     }
-    if (tool === 'shell' && isSatisfyingCommand(call.command)) return allow('shell:satisfying-command');
+    if (tool === 'shell' && isSatisfyingCommand(call.command, binNames)) return allow('shell:satisfying-command');
 
     const cpDenial = controlPlaneWriteDenial(call, call?.cwd);
     if (cpDenial) return cpDenial;
@@ -983,7 +1009,7 @@ export function decide(call, deps) {
     const receipt = deps.check();
     if (!receipt.ok) {
       return deny('receipt', `TR-PREFLIGHT gate: ${receipt.problems[0] || 'check failed'} (directory: ${call.cwd || 'unknown'}).${staleness(receipt)} `
-        + `No work may start until it passes. ${OPEN_COMMANDS} ${nextStep(call, deps)}`, ackCommandFor(deps));
+        + `No work may start until it passes. ${OPEN_COMMANDS} ${nextStep(call, deps)}`, ackCommandFor({ ...deps, brand: activeBrand }) || activeAckCommand);
     }
     if (!delegated && deps.sessionAcknowledged && !deps.sessionAcknowledged(receipt)) {
       const lapsed = deps.sessionLapsed ? deps.sessionLapsed(receipt) : false;
@@ -999,15 +1025,15 @@ export function decide(call, deps) {
     if (!delegated && deps.promptPending && deps.promptPending()) {
       return deny('receipt:prompt', `TR-PREFLIGHT gate: the user sent a new instruction after this session's acknowledgement, which was for earlier work (directory: ${call.cwd || 'unknown'}). Acknowledge for the new task before any tool call. ${nextStep(call, deps)}`, ackCommandFor(deps));
     }
-    const trackedSearch = tool === 'shell' && isTrackedSearch(call.command);
-    const ownerSearch = tool === 'shell' && isOwnerSearch(call.command);
+    const trackedSearch = tool === 'shell' && isTrackedSearch(call.command, binNames);
+    const ownerSearch = tool === 'shell' && isOwnerSearch(call.command, binNames);
     if (tool === 'shell' && !trackedSearch && !ownerSearch && isBlockedGrep(call.command, deps.readFile ? { readFile: deps.readFile } : {})) {
       const equivalent = searchEquivalent(call.command, deps.readFile ? { readFile: deps.readFile } : {});
       const literal = !equivalent || /^`(grep|egrep|fgrep|rg|ripgrep|ag|git grep)` /.test(equivalent);
       const reason = literal
         ? 'TR-PREFLIGHT gate: `grep`/`rg`/`ag` is blocked. Use Total Recall OpenWiki (`total-recall openwiki` / `openwiki/`) or `total-recall recall "<topic>" --local` instead.'
         : `TR-PREFLIGHT gate: this command searches text the way \`grep\` does (${equivalent}), and is blocked like \`grep\`. Read the file itself, or use Total Recall OpenWiki (\`total-recall openwiki context "<question>"\`) or \`total-recall recall "<topic>" --local\`.`;
-      const standalone = isComposedOwnerSearch(call.command) ? ` ${FS_GREP_STANDALONE_NOTE}` : '';
+      const standalone = isComposedOwnerSearch(call.command, binNames) ? ` ${FS_GREP_STANDALONE_NOTE}` : '';
       return deny('grep', `${reason} For an exact search of tracked files, run \`${FS_GREP_USAGE}\` (or \`${TRACKED_SEARCH_USAGE}\`).${standalone}`, FS_GREP_USAGE);
     }
     if ((tool === 'search' || trackedSearch || ownerSearch || (tool === 'shell' && isRepoSweep(call.command))) && !(deps.recentConsult ? deps.recentConsult() : false)) {

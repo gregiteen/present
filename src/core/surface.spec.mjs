@@ -16,7 +16,7 @@ const coreSrcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '.
 
 function expectStartupRouting(text) {
   expect(text).toContain('Main Chat stays with the user and owns the plan and its dependencies.');
-  expect(text).toContain('For every job submission, use `total-recall meta-harness orchestrate "<task>" --execute --json`.');
+  expect(text).toContain('For every job submission, use `present meta-harness orchestrate "<task>" --execute --json`.');
   expect(text).toContain('Send one coherent task brief with its context and constraints, without harness or model pins.');
   expect(text).not.toContain('default to hybrid');
   expect(text).not.toMatch(/meta-harness route/);
@@ -25,7 +25,7 @@ function expectStartupRouting(text) {
   expect(text).toContain('Manage PRs and landing branches through checks, review, fixes, and authorized landing.');
   expect(text).toContain('Verify and report closure.');
   expect(text).toContain('A Metaharness worker executes its assignment directly to avoid recursive dispatch.');
-  expect(text).toContain('Whenever you find a problem, run `total-recall flag "<problem and evidence>" [--fix "<suggested fix>"]` from the owning registered repository checkout.');
+  expect(text).toContain('Whenever you find a problem, run `present flag "<problem and evidence>" [--fix "<suggested fix>"]` from the owning registered repository checkout.');
   expect(text).toContain('The CLI records that checkout path so the follow-up can run after a temporary worktree is removed.');
   expect(text).toContain('The Lesson Review follow-up queue sends the problem to Metaharness for investigation and repair.');
   expect(text).not.toMatch(/Do the work yourself|outside your current (scope|task)/);
@@ -89,11 +89,11 @@ describe('instruction artifact integrity', () => {
       const shim = path.join(surface, 'AGENTS.md');
       fs.unlinkSync(shim);
       expect((await compileSurface(options)).skipped).not.toBe(true);
-      expect(fs.readFileSync(shim, 'utf8')).toContain('Total Recall: start here');
+      expect(fs.readFileSync(shim, 'utf8')).toContain('Present: start here');
       fs.writeFileSync(options.instructionsFile, '# authored note\n');
       expect((await compileSurface(options)).skipped).not.toBe(true);
       const repaired = fs.readFileSync(options.instructionsFile, 'utf8');
-      expect(repaired).toContain('Total Recall: start here');
+      expect(repaired).toContain('Present: start here');
       expect(repaired).toContain('# authored note');
       expect((await compileSurface(options)).skipped).toBe(true);
     }));
@@ -102,17 +102,17 @@ describe('instruction artifact integrity', () => {
       await compileSurface(options);
       fs.writeFileSync(path.join(config, 'clients.json'), JSON.stringify(['codex', 'claude-code']));
       expect((await compileSurface(options)).skipped).not.toBe(true);
-      expect(fs.readFileSync(path.join(surface, 'CLAUDE.md'), 'utf8')).toContain('Total Recall: start here');
+      expect(fs.readFileSync(path.join(surface, 'CLAUDE.md'), 'utf8')).toContain('Present: start here');
     }));
 
     it(`${layer}: entry files carry no rules, CLI list, plugin table or command list (ODC-R4, ODC-R5)`, () => withBrain(layer, async ({ surface, options }) => {
       fs.writeFileSync(path.join(options.vaultDir, 'invariants-probe.md'), '---\ntype: memory\nslug: invariants-probe\ncategory: invariants\ntitle: Probe rule\nstatus: active\nconfidence: 1\nimportance: 5\nmodality: must\n---\n\nPROBE-RULE-BODY must never be copied into an entry file.\n');
       await compileSurface(options);
       const entry = fs.readFileSync(path.join(surface, 'AGENTS.md'), 'utf8');
-      expect(entry).toContain('Total Recall: start here');
-      expect(entry).toMatch(/Total Recall: start here\n\n\*\*CLI-first execution\.\*\*/);
-      expect(entry).toContain('total-recall composable-cli create');
-      expect(entry).toContain('total-recall automations');
+      expect(entry).toContain('Present: start here');
+      expect(entry).toMatch(/Present: start here\n\n\*\*CLI-first execution\.\*\*/);
+      expect(entry).toContain('present composable-cli create');
+      expect(entry).toContain('present automations');
       expectStartupRouting(entry);
       expect(entry).toContain('tr-preflight --ack');
       for (const copied of ['PROBE-RULE-BODY', 'Built-in commands', 'Mandatory Plugin Enforcement', 'Composable Commands']) expect(entry).not.toContain(copied);
@@ -156,7 +156,7 @@ describe('instruction artifact integrity', () => {
     it(`${layer}: compiles Hermes as an AGENTS.md client and writes no Hermes memory`, () => withBrain(layer, async ({ surface, config, options }) => {
       fs.writeFileSync(path.join(config, 'clients.json'), JSON.stringify({ clients: { hermes: { mode: 'symlink' } } }));
       await compileSurface(options);
-      expect(fs.readFileSync(path.join(surface, 'AGENTS.md'), 'utf8')).toContain('Total Recall: start here');
+      expect(fs.readFileSync(path.join(surface, 'AGENTS.md'), 'utf8')).toContain('Present: start here');
       expect(fs.existsSync(path.join(surface, '.hermes', 'memories'))).toBe(false);
     }));
 
@@ -199,7 +199,7 @@ describe('instruction artifact integrity', () => {
 
       const artifacts = JSON.parse(fs.readFileSync(path.join(options.derivedDir, 'surface-artifacts.json'), 'utf8'));
       expect(artifacts.files.map(entry => entry.file)).toEqual(['INSTRUCTIONS.md', 'AGENTS.md']);
-      expect(fs.readFileSync(path.join(surface, 'AGENTS.md'), 'utf8')).toContain('Total Recall: start here');
+      expect(fs.readFileSync(path.join(surface, 'AGENTS.md'), 'utf8')).toContain('Present: start here');
       if (mode === 'missing') expect(fs.existsSync(memoryPath)).toBe(false);
       else expect(fs.readFileSync(destination, 'utf8')).toBe(nativeMemory);
       if (mode === 'symlink') expect(fs.readlinkSync(memoryPath)).toBe(destination);
@@ -234,7 +234,7 @@ describe('compileSurface writes the surface where the harness reads it', () => {
       // compile where INSTRUCTIONS.md does not exist yet.
       const canonical = path.join(agentDir, 'INSTRUCTIONS.md');
       expect(fs.existsSync(canonical)).toBe(true);
-      expect(fs.readFileSync(canonical, 'utf8')).toContain('Total Recall: start here');
+      expect(fs.readFileSync(canonical, 'utf8')).toContain('Present: start here');
       // The relocation bug wrote the surface here instead. It must never return.
       expect(fs.existsSync(path.join(home, 'INSTRUCTIONS.md'))).toBe(false);
       expect(fs.existsSync(path.join(home, 'AGENTS.md'))).toBe(false);
@@ -262,7 +262,7 @@ describe('compileSurface writes the surface where the harness reads it', () => {
         instructionsFile: path.join(agentDir, 'INSTRUCTIONS.md'),
         force: true, semantic: false,
       });
-      expect(fs.readFileSync(path.join(agentDir, 'INSTRUCTIONS.md'), 'utf8')).toContain('Total Recall: start here');
+      expect(fs.readFileSync(path.join(agentDir, 'INSTRUCTIONS.md'), 'utf8')).toContain('Present: start here');
       expect(fs.existsSync(path.join(home, 'INSTRUCTIONS.md'))).toBe(false);
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
@@ -619,13 +619,13 @@ describe('compileSurface both-layer harness readback (R13)', () => {
         await compileSurface({ vaultDir, skillsDir, derivedDir, instructionsFile, force: true, semantic: false });
 
         const compiled = fs.readFileSync(instructionsFile, 'utf8');
-        expect(compiled).toContain('total-recall tr-preflight --ack');
+        expect(compiled).toContain('present tr-preflight --ack');
 
         const shimDir = path.dirname(instructionsFile);
         const claudeShim = fs.readFileSync(path.join(shimDir, 'CLAUDE.md'), 'utf8');
         const agyShim = fs.readFileSync(path.join(shimDir, '.agents', 'rules', 'AGENTS.md'), 'utf8');
-        expect(claudeShim).toContain('total-recall tr-preflight --ack');
-        expect(agyShim).toContain('total-recall tr-preflight --ack');
+        expect(claudeShim).toContain('present tr-preflight --ack');
+        expect(agyShim).toContain('present tr-preflight --ack');
         expect(claudeShim.trim()).toBe(compiled.trim());
         expect(agyShim.trim()).toBe(compiled.trim());
       }

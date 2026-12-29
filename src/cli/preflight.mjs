@@ -18,6 +18,7 @@ import { readPreflightSwitch } from '../core/preflight-switch.mjs';
 import { ACK_COMMAND, CAPSULE_REFRESH_MS, acknowledge, readReceipt, canKeepStamps, checkAgentReceipt, checkAnyReceipt, commitDeferredReceipt, findRoot, forgetCapsuleDeliveries, lastArrivalMs, lastCapsuleDelivery, lastConsultMs, lastDelegatedMs, lastSessionAck, lastPromptMs, markArrival, markDelegated, markPrompt, markSessionAck, markSessionAckPending, completeSessionAcknowledgment, markSkillLoaded, noteCaller, pendingRoot, readSkillRuleIndex, recordDecision, recordPendingRoot, sessionHasStanding, sessionKey, readDecisions, skillRuleState, takeCaller, voidSessionAck, sessionReadProjectDocs, sessionUsedProjectManager, touchProjectDocs, touchProjectManager } from '../core/preflight-receipt.mjs';
 import { beginCodexAcknowledgment, checkCodexReceipt, confirmCodexAcknowledgment, continueCodexAcknowledgment, planCodexAcknowledgment, readCodexDelivery, stageCodexAcknowledgment, startCodexDelivery } from '../core/codex-preflight-delivery.mjs';
 import { AGY_MAX_CHUNK_BYTES, AGY_MAX_INLINE_BYTES, INLINE_CAP_BYTES, agyEnvSession, clearAgyDelivery, deliverAgyPart, readAgyPending, stageAgyAcknowledgment } from '../core/agy-preflight-delivery.mjs';
+import { resolveCliBrand } from '../core/brand-identity.mjs';
 
 const USAGE = `Usage: total-recall preflight <command>
   ack --task "<task>" [--action read,edit,test] [--repo <name>] [--rules-only] [--progressive] [--json]   Record a receipt after context ready:true and rules verify, and print the capsule.
@@ -276,13 +277,14 @@ async function ack(args) {
       return;
     }
     if (wantsJson) {
+      const cli = resolveCliBrand({ cwd: root }).cliCommand;
       console.log(JSON.stringify({
         ok: true,
         pending: !delivery.complete,
         part: delivery.part,
         totalParts: delivery.totalParts,
         nextPart: delivery.nextPart,
-        nextCommand: delivery.nextPart ? `total-recall tr-preflight --ack --part ${delivery.nextPart} --json` : null,
+        nextCommand: delivery.nextPart ? `${cli} tr-preflight --ack --part ${delivery.nextPart} --json` : null,
         receipt: delivery.file || null,
         capsule: delivery.text,
       }));
@@ -923,7 +925,11 @@ function judge(call, { payload, harness, readablePaths, session = null, subagent
     readablePaths,
     skillWrite,
     ownedCommands: () => declared.owned,
-    pendingDelivery: () => agyPending ? { nextPart: agyPending.nextPart, totalParts: agyPending.totalParts, use: `total-recall tr-preflight --ack --part ${agyPending.nextPart}` } : null,
+    pendingDelivery: () => {
+      if (!agyPending) return null;
+      const cli = resolveCliBrand({ cwd: root }).cliCommand;
+      return { nextPart: agyPending.nextPart, totalParts: agyPending.totalParts, use: `${cli} tr-preflight --ack --part ${agyPending.nextPart}` };
+    },
     // The concrete ack command for this session (its own task and actions), so a denial names a
     // command that will pass instead of the `"<task>"` placeholder. The receipt is the record.
     ackHint: () => {
