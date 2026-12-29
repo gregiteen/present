@@ -45,8 +45,13 @@ export function bundledPluginSource(id, sourceDir = bundledPluginsDir()) {
   return path.join(sourceDir, id);
 }
 
-/** The vault that owns records for plugins installed in `pluginsDir` (`<brain>/plugins` → `<brain>/memory-vault`). */
+/** The vault that owns records for plugins installed in `pluginsDir` (`<brain>/plugins` → `<brain>/memory-vault`).
+ *  Never returns the shipped read-only package scaffold vault; bundled plugins record into the active global brain vault. */
 export function vaultForPluginsDir(pluginsDir) {
+  if (path.resolve(pluginsDir) === path.resolve(bundledPluginsDir())) {
+    const agentDir = process.env.AGENT_DIR || process.env._TR_TEST_AGENT_DIR || path.join(os.homedir(), '.agent');
+    return path.join(agentDir, 'skills', 'total-recall', 'memory-vault');
+  }
   return path.join(path.dirname(pluginsDir), 'memory-vault');
 }
 

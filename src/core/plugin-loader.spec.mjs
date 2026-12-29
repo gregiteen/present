@@ -12,6 +12,7 @@ import {
   projectPluginsDir,
   globalPluginsDir,
   bundledPluginsDir,
+  vaultForPluginsDir,
   PACKAGE_ROOT,
   listBundledPlugins,
   getPluginMonetization,
@@ -320,6 +321,27 @@ describe('Plugin Loader & Schema Validation', () => {
         expect(found.find((p) => p.id === 'ok')).toBeTruthy();
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
+
+  describe('vaultForPluginsDir', () => {
+    it('never maps bundledPluginsDir into the read-only shipped scaffold vault', () => {
+      const prevAgent = process.env.AGENT_DIR;
+      const prevTest = process.env._TR_TEST_AGENT_DIR;
+      const fakeAgent = path.join(os.tmpdir(), 'tr-vault-redirect-agent');
+      try {
+        delete process.env.AGENT_DIR;
+        process.env._TR_TEST_AGENT_DIR = fakeAgent;
+        const redirected = vaultForPluginsDir(bundledPluginsDir());
+        expect(redirected).toBe(path.join(fakeAgent, 'skills', 'total-recall', 'memory-vault'));
+        expect(redirected).not.toContain(path.join('scaffold', '.agent'));
+        expect(vaultForPluginsDir('/tmp/example/.agent/skills/total-recall/plugins')).toBe(
+          '/tmp/example/.agent/skills/total-recall/memory-vault',
+        );
+      } finally {
+        if (prevAgent === undefined) delete process.env.AGENT_DIR; else process.env.AGENT_DIR = prevAgent;
+        if (prevTest === undefined) delete process.env._TR_TEST_AGENT_DIR; else process.env._TR_TEST_AGENT_DIR = prevTest;
       }
     });
   });
