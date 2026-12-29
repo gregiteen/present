@@ -9,16 +9,18 @@ import { queueConciseRuleWrite } from '../core/rule-concise.mjs';
 import { isSafeVaultName } from '../core/vault.mjs';
 import { RULE_CATEGORIES } from '../core/context-policy.mjs';
 import { contradictionMessage, resolveContradiction, ruleRevisionDraft, withRuleSaveLock } from '../core/rule-contradiction.mjs';
+import { resolveCliBrand } from '../core/brand-identity.mjs';
 
 const PRIORITIES = ['absolute', 'high', 'normal', 'low'];
 const MODALITIES = ['must', 'must_not', 'should', 'should_not', 'descriptive', 'preference'];
 const STATUSES = ['active', 'archived', 'deprecated'];
 
 function printHelp() {
+  const { cliCommand: cli } = resolveCliBrand();
   console.log(`
-  total-recall edit — Change an existing memory node in place (same slug)
+  ${cli} edit — Change an existing memory node in place (same slug)
 
-  Usage: total-recall edit <slug> ["<new content>"] [options]
+  Usage: ${cli} edit <slug> ["<new content>"] [options]
 
     Options:
     --title <text>            Replace the title
@@ -34,7 +36,7 @@ function printHelp() {
                               capsule and is delivered when one of the skills loads or its command runs
     --global                 Edit the node in the global brain
     --project                 Edit the node in the project brain
-    --brain <name|path>       Edit the node in this brain: a name from 'total-recall brain list',
+    --brain <name|path>       Edit the node in this brain: a name from '${cli} brain list',
                               a repository path, a brain path or 'global'. Repeatable.
                               Not combined with --global or --project.
     --review-request          Print the exact rule-review inputs and digest; write nothing
@@ -49,10 +51,10 @@ function printHelp() {
   project brain first (if one exists), then in the global brain.
 
   Examples:
-    npx total-recall edit <slug> "Never run tests on the MacBook."
-    npx total-recall edit my-rule --priority absolute --modality must --global
-    cat new-body.md | npx total-recall edit my-fact -
-    npx total-recall edit my-fact "Corrected text." --brain other-repo
+    ${cli} edit <slug> "Never run tests on the MacBook."
+    ${cli} edit my-rule --priority absolute --modality must --global
+    cat new-body.md | ${cli} edit my-fact -
+    ${cli} edit my-fact "Corrected text." --brain other-repo
 `);
 }
 
@@ -232,7 +234,7 @@ async function editInBrain(args) {
   }
   if (parsed.body === '-') parsed.body = await readStdin();
   if (parsed.body !== undefined && !parsed.body.trim()) {
-    console.error('  ❌ The new content is empty. Use `total-recall forget` to delete a node.');
+    console.error(`  ❌ The new content is empty. Use \`${resolveCliBrand().cliCommand} forget\` to delete a node.`);
     process.exitCode = 1;
     return;
   }
@@ -260,7 +262,7 @@ async function editInBrain(args) {
     const { changed: wouldChange } = applyEdit({ ...before, body: content.trim() }, parsed);
     const demotionOnly = wouldChange.length > 0 && wouldChange.every(field => ['priority', 'importance'].includes(field));
     if (wouldChange.length && !demotionOnly) {
-      console.error('  ❌ This rule is immutable (priority absolute). Editing it requires --force, or supersede it with `total-recall remember ... --supersedes ' + parsed.slug + '`.');
+      console.error(`  ❌ This rule is immutable (priority absolute). Editing it requires --force, or supersede it with \`${resolveCliBrand().cliCommand} remember ... --supersedes ${parsed.slug}\`.`);
       process.exitCode = 1;
       return;
     }

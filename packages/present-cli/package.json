@@ -26,7 +26,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/gregiteen/total-recall.git",
+    "url": "git+https://github.com/gregiteen/present.git",
     "directory": "packages/present-cli"
   },
   "homepage": "https://present.gregiteen.xyz",

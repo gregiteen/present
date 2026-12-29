@@ -11,18 +11,20 @@ import { describePlugin, pruneReplacementArchives, replacementArchiveDir } from 
 import { buildPluginCatalogWithProviders, compactPluginCatalog } from '../../core/plugin-catalog.mjs';
 import { setPluginActive } from '../../core/plugin-activation.mjs';
 import { detectProjectBrain } from '../../core/brain-locate.mjs';
+import { resolveCliBrand } from '../../core/brand-identity.mjs';
 
 function printHelp() {
+  const { displayName: brandName, cliCommand: cli } = resolveCliBrand();
   console.log(`
-🔌 Total Recall — Plugin Management System
+🔌 ${brandName} — Plugin Management System
 
-Plugins customize Total Recall for a particular use: they add SSSS memory
+Plugins customize ${brandName} for a particular use: they add SSSS memory
 categories, compiled context, CLI commands and scheduled tasks. They are shared
 directly with other users using hash-pinned HTTPS links, or between your own
 nodes over the mesh. There is no central catalog.
 
 Usage:
-  npx total-recall plugin <command> [options]
+  ${cli} plugin <command> [options]
 
 Commands:
   import <source> --output <fresh-vault>
@@ -47,7 +49,7 @@ Commands:
                               --all-repos   Change the shared setting for every repository
                               --clear       Drop this repository's override; follow the shared setting
   on-use <id>                Activate when deliberately opened or used in this repository
-  available [query]         Plugins bundled with this Total Recall package
+  available [query]         Plugins bundled with this ${brandName} package
   peers [query]             Plugins your mesh peers share (queried live)
   search <query>            Search bundled plugins and mesh peers
                               --use-case <use>  Only plugins declaring this use case
@@ -100,12 +102,12 @@ Commands:
                               --global, -g          Create machine-wide
 
 Examples:
-  npx total-recall plugin available --use-case software-development
-  npx total-recall plugin install git
-  npx total-recall plugin share git
-  npx total-recall plugin peers
-  npx total-recall plugin install peer:mac-mini/git
-  npx total-recall plugin create reading-list --use-case research --with-cli
+  ${cli} plugin available --use-case software-development
+  ${cli} plugin install git
+  ${cli} plugin share git
+  ${cli} plugin peers
+  ${cli} plugin install peer:mac-mini/git
+  ${cli} plugin create reading-list --use-case research --with-cli
 `);
 }
 

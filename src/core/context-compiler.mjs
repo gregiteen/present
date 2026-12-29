@@ -330,8 +330,8 @@ export async function compileContext({
     supporting.push({
       id: 'metaharness:status', retain: true,
       text: '## Metaharness: ' + state + ' — ' + (state !== 'enabled'
-        ? 'dispatch is disabled or unverified; work directly with Total Recall and the owning plugins (project-manager log, code-quality run, git, mesh).'
-        : 'submit project jobs via total-recall project-manager run. Assigned workers execute directly.'),
+        ? 'dispatch is disabled or unverified; work directly with Present and the owning plugins (project-manager log, code-quality run, git, mesh).'
+        : 'submit project jobs via present project-manager run. Assigned workers execute directly.'),
     });
   }
   // A one-line status of the background review and how to use it, so the agent knows a review
@@ -350,8 +350,8 @@ export async function compileContext({
       retain: true,
       text: `## Lesson Review: ${state} — ` + (
         state === 'paused' || metaharnessPaused
-          ? 'Automatic review is not running; fix problems you find directly in the owning repository and verify them yourself (flags may still be recorded with `total-recall flag`).'
-          : 'Flag problems with `total-recall flag "<problem and evidence>" [--fix "<suggested fix>"]` from this repository checkout; it records the checkout path and queues the fix.'
+          ? 'Automatic review is not running; fix problems you find directly in the owning repository and verify them yourself (flags may still be recorded with `present flag`).'
+          : 'Flag problems with `present flag "<problem and evidence>" [--fix "<suggested fix>"]` from this repository checkout; it records the checkout path and queues the fix.'
       ),
     });
   }
@@ -535,7 +535,7 @@ export function recordCapsuleAccess(derivedDir, rules = [], contributions = [], 
  * `head` still carries the rule (the rule once sat at line 544 of the output and
  * an agent that cut the output at 80 lines never saw it).
  */
-export const PREFLIGHT_NOTICE = 'PREFLIGHT: before any other tool call, read this whole capsule (never pipe or truncate it), then run this on its own, with nothing piped, chained or redirected: total-recall tr-preflight --ack --task "<task>" --action read,edit,test\nExpand any rule by id: total-recall rules show <slug>\nLong commands (tests, gates, builds, installs) must run in the background so you keep working: use your harness background flag, or `total-recall code-quality run --background` / `total-recall code-quality test --background`; never sit on a blocking command unless it is a single quick check.';
+export const PREFLIGHT_NOTICE = 'PREFLIGHT: before any other tool call, read this whole capsule (never pipe or truncate it), then run this on its own, with nothing piped, chained or redirected: present tr-preflight --ack --task "<task>" --action read,edit,test\nExpand any rule by id: present rules show <slug>\nLong commands (tests, gates, builds, installs) must run in the background so you keep working: use your harness background flag, or `present code-quality run --background` / `present code-quality test --background`; never sit on a blocking command unless it is a single quick check.';
 
 export function renderCapsule(result, format = 'json') {
   // The first line carries the budget contract: when the required rules exceed the budget the

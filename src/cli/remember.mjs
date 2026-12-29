@@ -12,12 +12,14 @@ import { readStoredNode } from '../core/rule-sort.mjs';
 import { contradictionDraft, contradictionMessage, resolveContradiction, ruleRevisionDraft, withRuleSaveLock,
   writeRuleReplacement } from '../core/rule-contradiction.mjs';
 import { DUPLICATE_RULE_EXIT_CODE } from '../core/lesson-memory.mjs';
+import { resolveCliBrand } from '../core/brand-identity.mjs';
 
 function printHelp() {
+  const { cliCommand: cli } = resolveCliBrand();
   console.log(`
-  total-recall remember — Remember rules, preferences, corrections, and facts in real time
+  ${cli} remember — Remember rules, preferences, corrections, and facts in real time
 
-  Usage: total-recall remember <category> "<content>" [options]
+  Usage: ${cli} remember <category> "<content>" [options]
 
   Categories:
     invariant     - Mandatory behavioral directive in the canonical vault
@@ -49,17 +51,17 @@ function printHelp() {
     --expires <duration>       TTL for temporary rules (e.g. "7d", "2w", "30d", "6h", "3m")
     --allow-long              Permit a rule above 800 characters (context:policy also permits it)
     --operator-approved       Approve active global directive writes during managed/untrusted runs
-    --brain <name|path>        Save into this brain: a name from 'total-recall brain list', a repository path,
+    --brain <name|path>        Save into this brain: a name from '${cli} brain list', a repository path,
                                a brain path or 'global'. Repeat for several. Not combined with --global/--project
     --confined-fact            Create a descriptive fact with generated identity; refresh local search without executable generators
 
   Examples:
-    npx total-recall remember invariant "Never run tsc directly." --importance 5 --priority absolute
-    npx total-recall remember preference "Always use single quotes." --tags "style,js" --modality preference
-    npx total-recall remember fact "The server runs on port 3000." --tags "config,port" --importance 4
-    npx total-recall remember fact "Uses Drizzle ORM" --project   # Saves to project brain
-    npx total-recall remember invariant "No var" --global          # Saves to global brain
-    npx total-recall remember fact "Billing moved" --brain other-repo   # Saves to that repository's brain
+    ${cli} remember invariant "Never run tsc directly." --importance 5 --priority absolute
+    ${cli} remember preference "Always use single quotes." --tags "style,js" --modality preference
+    ${cli} remember fact "The server runs on port 3000." --tags "config,port" --importance 4
+    ${cli} remember fact "Uses Drizzle ORM" --project   # Saves to project brain
+    ${cli} remember invariant "No var" --global          # Saves to global brain
+    ${cli} remember fact "Billing moved" --brain other-repo   # Saves to that repository's brain
 `);
 }
 
@@ -141,7 +143,7 @@ async function rememberInBrain(args) {
   const category = categoryMap[type.toLowerCase()];
 
   if (!category) {
-    console.error(`Invalid memory category: "${type}". Run total-recall remember --help for details.`);
+    console.error(`Invalid memory category: "${type}". Run ${resolveCliBrand().cliCommand} remember --help for details.`);
     process.exit(1);
   }
 

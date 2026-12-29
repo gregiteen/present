@@ -35,6 +35,7 @@ import { projectSkillsForScope, detectActiveSkillTargets } from './skill-project
 import { ensureRepoExpert } from './repo-expert-generate.mjs';
 import { getGlobalAgentDir } from './agent-dir.mjs';
 import { writeFileSecure } from '../core/secure-file.mjs';
+import { resolveCliBrand } from '../core/brand-identity.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.join(__dirname, '..', '..');
@@ -110,10 +111,11 @@ function parseArgs(args) {
 }
 
 function printHelp() {
+  const { displayName, cliCommand: cli } = resolveCliBrand();
   console.log(`
-  total-recall init — Bootstrap Total Recall with layered brain architecture
+  ${cli} init — Bootstrap ${displayName} with layered brain architecture
 
-  Usage: total-recall init [options]
+  Usage: ${cli} init [options]
 
   Modes:
     (default)     Create the GLOBAL brain at ~/.agent/skills/total-recall/
@@ -137,8 +139,8 @@ function printHelp() {
     - OKF Knowledge Bundle Import
 
   Examples:
-    npx total-recall init              # Global brain (run once)
-    npx total-recall init --project    # Project brain (run per project)
+    ${cli} init              # Global brain (run once)
+    ${cli} init --project    # Project brain (run per project)
 `);
 }
 
@@ -251,11 +253,14 @@ export default async function init(args) {
   const brainDir = path.join(agentDir, 'skills', 'total-recall');
   const layerLabel = isProject ? 'PROJECT' : 'GLOBAL';
   const targetPath = isProject ? cwd : os.homedir();
+  const brand = resolveCliBrand({ cwd });
+  const brandName = brand.displayName;
+  const cliBin = brand.cliCommand;
   let passwordMessage = "";
 
   console.error(`
   ┌─────────────────────────────────────────────────────────┐
-  │  Total Recall Init (${layerLabel.padEnd(7)})                         │
+  │  ${`${brandName} Init (${layerLabel})`.padEnd(53)}  │
   │  Bootstrapping into: ${targetPath.slice(0, 36).padEnd(36)}  │
   └─────────────────────────────────────────────────────────┘
 `);
@@ -615,7 +620,7 @@ export default async function init(args) {
       if (skills.length === 0) {
         log('  No skills found yet — author one under .agent/skills/<name>/SKILL.md');
       } else if (wired.length === 0) {
-        log(`  No in-use IDE detected for ${skillScope} skills — run \`npx total-recall connect <ide>\` to wire them.`);
+        log(`  No in-use IDE detected for ${skillScope} skills — run \`${cliBin} connect <ide>\` to wire them.`);
       } else {
         for (const t of wired) {
           const n = t.results.filter(r => ['linked', 'copied', 'exists', 'source'].includes(r.action)).length;
@@ -624,7 +629,7 @@ export default async function init(args) {
         log(`  Discoverable skills: ${skills.map(s => s.name).join(', ')}`);
         if (isProject) await connectDetectedClients(wired);
         if (available.length > 0) {
-          log(`  Also available (opt-in): ${available.map(t => t.clients.join('/')).join(', ')} — \`npx total-recall connect <ide>\``);
+          log(`  Also available (opt-in): ${available.map(t => t.clients.join('/')).join(', ')} — \`${cliBin} connect <ide>\``);
         }
       }
     } catch (err) {
@@ -636,7 +641,7 @@ export default async function init(args) {
   logStep('4/4', 'Compiling vault and injecting into IDE instruction files');
 
   if (opts.dryRun) {
-    log('  Would run: total-recall compile (targeting current directory)');
+    log(`  Would run: ${cliBin} compile (targeting current directory)`);
     logOk('Dry run complete. Run without --dry-run to apply changes.');
     return;
   }
@@ -651,7 +656,7 @@ export default async function init(args) {
     const result = await compileSurface({ vaultDir, skillsDir, derivedDir, instructionsFile });
     if (result.semanticUnavailable) {
       logWarn("Semantic index build is temporarily unavailable (missing API credentials or local_llm offline).");
-      logWarn("Please set GOOGLE_API_KEY or OPENAI_API_KEY, or run 'npx total-recall setup' later to enable full semantic search.");
+      logWarn(`Please set GOOGLE_API_KEY or OPENAI_API_KEY, or run '${cliBin} setup' later to enable full semantic search.`);
     }
     logOk(`Compile complete — ${result.nodesProcessed} nodes processed`);
   } catch (err) {
@@ -923,7 +928,7 @@ export default async function init(args) {
         const { syncSingleRepo } = await import('../core/repo-sync.mjs');
         const syncResult = await syncSingleRepo(cwd, brainDir);
         if (syncResult.ingested > 0) {
-          logOk(`Auto-synced ${syncResult.ingested} files from repo into Total Recall`);
+          logOk(`Auto-synced ${syncResult.ingested} files from repo into ${brandName}`);
         }
       } catch (syncErr) {
         logWarn(`Repo auto-sync failed (non-fatal): ${syncErr.message}`);
@@ -934,22 +939,22 @@ export default async function init(args) {
   }
 
   console.error(`
-  ✅ Total Recall initialized! (${layerLabel} brain)
+  ✅ ${brandName} initialized! (${layerLabel} brain)
   ${passwordMessage}
 
   Your ${isProject ? 'project' : 'global'} brain is ready at:
     ${brainDir}
 
-  IDE instruction files have been updated with the Total Recall memory block.
+  IDE instruction files have been updated with the ${brandName} memory block.
   Existing content in GEMINI.md, .cursorrules, CLAUDE.md etc. was preserved.
 
   🖥️  Dashboard UI:
      ${dashboardUrl}
 
   Next steps:
-    1. Run \`npx total-recall compile\` any time to rebuild the memory surface.
-    2. Use \`npx total-recall remember <category> "..."\ to add memories.
-    3. Run \`npx total-recall daemon start\` to enable the background Dream Cycle.${isProject ? '\n    4. Your project brain is registered in the global brain\'s project registry.' : ''}
+    1. Run \`${cliBin} compile\` any time to rebuild the memory surface.
+    2. Use \`${cliBin} remember <category> "..."\` to add memories.
+    3. Run \`${cliBin} daemon start\` to enable the background Dream Cycle.${isProject ? '\n    4. Your project brain is registered in the global brain\'s project registry.' : ''}
 `);
 
   // Open dashboard only when interactive (non-interactive --yes must not hang on browser)

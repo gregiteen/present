@@ -8,6 +8,7 @@ import {
   isSafeAssetUrl,
   readBrandIdentity,
   resetBrandIdentity,
+  resolveCliBrand,
   validateBrandOverride,
   writeBrandIdentity,
 } from './brand-identity.mjs';
@@ -110,5 +111,29 @@ describe('Runtime SSSS brand identity override (PR-LAUNCH-02)', () => {
     });
     expect(bad.valid).toBe(false);
     expect(bad.errors.length).toBeGreaterThanOrEqual(5);
+  });
+
+  it('resolves custom assistantName and cliCommand across SSSS overrides, invoked binary aliases, and env', async () => {
+    const base = resolveCliBrand({ vaultDir: vaultA, argv1: '/usr/local/bin/present', env: {} });
+    expect(base.displayName).toBe('Present');
+    expect(base.assistantName).toBe('Present');
+    expect(base.cliCommand).toBe('present');
+
+    const alias = resolveCliBrand({ vaultDir: vaultA, argv1: '/usr/local/bin/prsnt', env: {} });
+    expect(alias.cliCommand).toBe('prsnt');
+
+    await writeBrandIdentity(vaultA, {
+      displayName: 'Nova Workspace',
+      assistantName: 'Nova',
+      cliCommand: 'nova',
+    });
+    const custom = resolveCliBrand({ vaultDir: vaultA, argv1: '/usr/local/bin/present', env: {} });
+    expect(custom.override).toBe(true);
+    expect(custom.displayName).toBe('Nova Workspace');
+    expect(custom.assistantName).toBe('Nova');
+    expect(custom.cliCommand).toBe('nova');
+
+    const envOverride = resolveCliBrand({ vaultDir: vaultA, argv1: '/usr/local/bin/present', env: { PRESENT_CLI_NAME: 'atlas' } });
+    expect(envOverride.cliCommand).toBe('atlas');
   });
 });

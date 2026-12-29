@@ -790,3 +790,22 @@ describe('Project-Manager-only Metaharness gate', () => {
     }
   });
 });
+
+describe('present and prsnt binary parity in preflight-gate', () => {
+  it('treats present and prsnt identically to total-recall for satisfying, ack, context, skill-rules, and owner search', () => {
+    for (const bin of ['present', 'prsnt', 'total-recall']) {
+      expect(isSatisfyingCommand(`${bin} tr-preflight --ack --task "ship" --action read,edit,test`), bin).toBe(true);
+      expect(isSatisfyingCommand(`${bin} context --skill ssss`), bin).toBe(true);
+      expect(isSatisfyingCommand(`cd /repo && ${bin} context "ship" --action read`), bin).toBe(true);
+      expect(isSatisfyingCommand(`${bin} context --skill ssss && rm -rf x`), bin).toBe(false);
+      expect(isAckCommand(`${bin} tr-preflight --ack --task "ship"`), bin).toBe(true);
+      expect(capsuleVerb(`${bin} context --skill ssss`), bin).toBe('context');
+      expect(isCheckCommand(`${bin} tr-preflight --check --json`), bin).toBe(true);
+      expect(isPlainTotalRecall(`${bin} project-manager status`), bin).toBe(true);
+      expect(skillCommands(`${bin} auth secret list`)).toEqual(['auth']);
+      expect(callerArguments(`cd /repo && ${bin} context --skill ssss`, 'context')).toEqual(['--skill', 'ssss']);
+      expect(decide({ tool: 'shell', command: `${bin} fs grep "needle" src` }, fresh({ recentConsult: () => true })).decision, bin).toBe('allow');
+      expect(directMetaharnessDenial(`${bin} meta-harness orchestrate "fix" --execute`)?.decision, bin).toBe('deny');
+    }
+  });
+});

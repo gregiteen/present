@@ -175,23 +175,23 @@ export async function taskCommands(task, { limit = 6, timeoutMs = 4000, query, p
   } catch { return []; }
 }
 
-const CORE_CLI_REFERENCE = '  Core CLI & Action Classes: every plugin has a CLI — run `total-recall help "<what do I say to ...>"` for instant semantic match, `total-recall help` for all action classes, or `total-recall plugin list`.';
+const CORE_CLI_REFERENCE = '  Core CLI & Action Classes: every plugin has a CLI — run `present help "<what do I say to ...>"` for instant semantic match, `present help` for all action classes, or `present plugin list`.';
 
 export function openwikiStatusLine(root) {
   if (!root) return null;
   try {
     const wikiDir = path.join(root, 'openwiki');
     if (!fs.existsSync(wikiDir)) {
-      return '  OpenWiki: none in this repo — search all repos via `total-recall openwiki search "<query>" --all-vaults` or bootstrap via `total-recall openwiki generate`.';
+      return '  OpenWiki: none in this repo — search all repos via `present openwiki search "<query>" --all-vaults` or bootstrap via `present openwiki generate`.';
     }
     const markerPath = path.join(wikiDir, '.last-update.json');
     if (fs.existsSync(markerPath)) {
       const marker = JSON.parse(fs.readFileSync(markerPath, 'utf8'));
       const date = typeof marker.updatedAt === 'string' ? marker.updatedAt.slice(0, 10) : 'unknown date';
       const status = marker.status || 'present';
-      return `  OpenWiki: ready (${date}, ${status}) — read repo architecture & linked source evidence first via \`total-recall openwiki context "<task>"\`.`;
+      return `  OpenWiki: ready (${date}, ${status}) — read repo architecture & linked source evidence first via \`present openwiki context "<task>"\`.`;
     }
-    return '  OpenWiki: present — read repo architecture & linked source evidence first via `total-recall openwiki context "<task>"`.';
+    return '  OpenWiki: present — read repo architecture & linked source evidence first via `present openwiki context "<task>"`.';
   } catch {
     return null;
   }
@@ -767,7 +767,7 @@ export function readGateDeclarations(pluginsDir = path.join(globalBrainDirFor(),
  * is not blocked.
  */
 function ownerRuns(plugin, use, cwd, pluginsDir = path.join(globalBrainDirFor(), 'plugins')) {
-  const namespace = /\btotal-recall\s+([\w-]+)/.exec(use || '')?.[1];
+  const namespace = /\b(?:total-recall|present|prsnt)\s+([\w-]+)/.exec(use || '')?.[1];
   if (!namespace) return false;
   let manifest = null;
   try {
@@ -1044,7 +1044,7 @@ function judge(call, { payload, harness, readablePaths, session = null, subagent
     // A Project Manager command for this repository satisfies the "use Project Manager before
     // any task" rule for this session, whatever root the command itself resolved.
     if (decision.decision === 'allow' && session && !delegated && typeof call.command === 'string' &&
-        /\btotal-recall\b[^\n]*\bproject-manager\b/.test(call.command)) {
+        /\b(?:total-recall|present|prsnt)\b[^\n]*\bproject-manager\b/.test(call.command)) {
       const pmRoot = findRoot(ackDirectory(call.command, call.cwd || process.cwd()));
       touchProjectManager(pmRoot, session);
     }
@@ -1056,7 +1056,7 @@ function judge(call, { payload, harness, readablePaths, session = null, subagent
     // rule change itself. Rebase the session's recorded rule revision to the new source revision
     // so the next call stays standing (mirrors skill-edit-no-reack for rules).
     if (session && !delegated && decision.decision === 'allow' && own?.source_revision) {
-      const ruleEdit = typeof call.command === 'string' && /\btotal-recall\b[^\n]*\b(remember|edit|forget)\b/.test(call.command)
+      const ruleEdit = typeof call.command === 'string' && /\b(?:total-recall|present|prsnt)\b[^\n]*\b(remember|edit|forget)\b/.test(call.command)
         || call.tool === 'write' && isRuleSourcePath(call.path);
       if (ruleEdit) {
         const current = revision(root);
@@ -1231,7 +1231,7 @@ function codexAckPost() {
       if (isAckCommand(command)) {
         confirmCodexAcknowledgment({ session, toolUseId: call.tool_use_id, cwd, toolResponse: call.tool_response });
       } else if (session) {
-        const match = /^total-recall fs read (?:'([^']+)'|"([^"$\x60]+)"|([^\s;&|$<>\x60]+))(?: --lines \d+-\d+)?$/.exec(command);
+        const match = /^(?:total-recall|present|prsnt) fs read (?:'([^']+)'|"([^"$\x60]+)"|([^\s;&|$<>\x60]+))(?: --lines \d+-\d+)?$/.exec(command);
         const result = call.tool_response;
         if (match && result?.exit_code === 0 && typeof result.output === 'string') {
           const file = fs.realpathSync(path.resolve(cwd, match[1] || match[2] || match[3]));

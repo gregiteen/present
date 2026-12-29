@@ -7,6 +7,9 @@
  * and failing safe to canonical Present defaults on missing or corrupted state.
  */
 
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { findVfsDocumentByPath } from './vfs-documents.mjs';
 import { writeNodeValidatedAsync } from './validated-write.mjs';
 
@@ -17,6 +20,7 @@ export const DEFAULT_BRAND = Object.freeze({
   id: 'present',
   wordmark: 'present',
   displayName: 'Present',
+  assistantName: 'Present',
   domain: 'present.gregiteen.xyz',
   cliCommand: 'present',
   tagline: 'Always in the present — current project decisions, portable SSSS memory, and compiled CLI actions across every coding tool and device.',
@@ -36,7 +40,7 @@ export const DEFAULT_BRAND = Object.freeze({
   }),
 });
 
-const TOP_KEYS = new Set(['id', 'wordmark', 'displayName', 'domain', 'cliCommand', 'tagline', 'assets', 'theme']);
+const TOP_KEYS = new Set(['id', 'wordmark', 'displayName', 'assistantName', 'domain', 'cliCommand', 'tagline', 'assets', 'theme']);
 const ASSET_KEYS = new Set(['lockupDark', 'lockupLight', 'markDark', 'markLight']);
 const THEME_KEYS = new Set(['surfaceLight', 'surfaceDark', 'inkLight', 'inkDark', 'borderLight', 'borderDark']);
 
@@ -90,7 +94,7 @@ export function validateBrandOverride(input) {
       } else {
         clean[key] = val.trim();
       }
-    } else if (key === 'wordmark' || key === 'displayName') {
+    } else if (key === 'wordmark' || key === 'displayName' || key === 'assistantName') {
       if (typeof val !== 'string' || !val.trim() || val.trim().length > 64) {
         errors.push(`${key} must be a non-empty string up to 64 characters`);
       } else {
@@ -162,6 +166,7 @@ export function mergeBrand(override) {
   return {
     ...DEFAULT_BRAND,
     ...override,
+    assistantName: override.assistantName || override.displayName || DEFAULT_BRAND.assistantName,
     assets: { ...DEFAULT_BRAND.assets, ...(isPlainObject(override.assets) ? override.assets : {}) },
     theme: { ...DEFAULT_BRAND.theme, ...(isPlainObject(override.theme) ? override.theme : {}) },
   };
@@ -306,4 +311,47 @@ export async function resetBrandIdentity(vaultDir, { actor = 'api' } = {}) {
     }
   }
   return { brand: mergeBrand(null), override: false, fallback: false, reset: true };
+}
+
+function findVaultDirForCli(explicitVaultDir, cwd) {
+  if (explicitVaultDir && fs.existsSync(explicitVaultDir)) return explicitVaultDir;
+  let dir = cwd ? path.resolve(cwd) : process.cwd();
+  for (let i = 0; i < 8; i++) {
+    const candidate = path.join(dir, '.agent', 'skills', 'total-recall', 'memory-vault');
+    if (fs.existsSync(path.join(candidate, BRAND_VFS_PATH))) return candidate;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  const globalVault = path.join(os.homedir(), '.agent', 'skills', 'total-recall', 'memory-vault');
+  if (fs.existsSync(path.join(globalVault, BRAND_VFS_PATH))) return globalVault;
+  return null;
+}
+
+/**
+ * Resolve the active brand identity and CLI command name for any CLI surface.
+ * Honors per-brain SSSS `preferences/brand-identity.md` overrides, explicit env
+ * overrides (`PRESENT_CLI_NAME` / `TR_CLI_NAME`), and custom invoked binary
+ * aliases (e.g. `prsnt`, `present`, or a user-named CLI), falling back cleanly
+ * to canonical Present defaults.
+ */
+export function resolveCliBrand({ vaultDir, cwd, argv1 = process.argv[1], env = process.env } = {}) {
+  const resolvedVault = findVaultDirForCli(vaultDir, cwd);
+  const { brand, override } = readBrandIdentity(resolvedVault);
+  const rawInvoked = path.basename(String(argv1 || '')).replace(/\.(m?js|cjs)$/i, '');
+  const invokedCli = ID_RE.test(rawInvoked) ? rawInvoked : null;
+  const envCli = String(env?.PRESENT_CLI_NAME || env?.TR_CLI_NAME || '').trim();
+  const cliCommand = ID_RE.test(envCli)
+    ? envCli
+    : (override && brand.cliCommand)
+      ? brand.cliCommand
+      : (invokedCli && invokedCli !== 'total-recall' && invokedCli !== 'node' && invokedCli !== 'vitest')
+        ? invokedCli
+        : brand.cliCommand;
+  return {
+    ...brand,
+    cliCommand,
+    invokedCli,
+    override,
+  };
 }

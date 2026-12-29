@@ -9,6 +9,7 @@ import { resolveAgentDir, getBothBrains, detectProjectBrain } from './agent-dir.
 import { discoverRepoSkills, projectSkillsAsCommands } from './skill-projection.mjs';
 import dotHandoff from './dot-handoff.mjs';
 import { loadHarnessProviders } from '../core/harness-providers.mjs';
+import { resolveCliBrand } from '../core/brand-identity.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Resolve templates dir relative to this file (src/cli/ → ../../templates/)
@@ -1193,7 +1194,8 @@ export default async function connect(args) {
     return;
   }
 
-  console.log(`\n  Total Recall connected: ${preset.label}`);
+  const { displayName: brandName } = resolveCliBrand({ cwd });
+  console.log(`\n  ${brandName} connected: ${preset.label}`);
   if (preset.enforcement) {
     console.log(`  Enforcement: ${preset.enforcement} (${preset.enforcementReason || ''})`);
   }

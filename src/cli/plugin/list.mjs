@@ -1,6 +1,7 @@
 import { listInstalledPlugins, unplacedTasks } from '../../core/plugin-store.mjs';
 import { projectPluginsDir, globalPluginsDir } from '../../core/plugin-loader.mjs';
 import { findDefaultPluginGaps } from '../../core/required-plugins.mjs';
+import { resolveCliBrand } from '../../core/brand-identity.mjs';
 
 function stripAnsi(str) {
   return String(str || '').replace(/\x1b\[[0-9;]*m/g, '');
@@ -19,11 +20,12 @@ function clip(str, len) {
 
 export async function listPlugins(args = []) {
   const isJson = args.includes('--json');
+  const { displayName: brandName, cliCommand: cli } = resolveCliBrand();
   const plugins = listInstalledPlugins(process.cwd());
   const defaultGaps = findDefaultPluginGaps();
   for (const gap of defaultGaps) {
     const plugin = plugins.find(entry => entry.id === gap.id);
-    const installation = { status: gap.status, error: gap.error, repair: 'total-recall update --defaults' };
+    const installation = { status: gap.status, error: gap.error, repair: `${cli} update --defaults` };
     if (plugin) plugin.default_installation = installation;
     else plugins.push({
       id: gap.id, core: true, scope: 'global', version: null, valid: false,
@@ -36,12 +38,12 @@ export async function listPlugins(args = []) {
     return;
   }
 
-  console.log(`\n🔌 Total Recall — Installed Plugins\n`);
+  console.log(`\n🔌 ${brandName} — Installed Plugins\n`);
 
   if (plugins.length === 0) {
     console.log(`  No plugins installed in ${projectPluginsDir(process.cwd())}`);
     console.log(`  or globally in ${globalPluginsDir()}.`);
-    console.log('  See what you can install: npx total-recall plugin available\n');
+    console.log(`  See what you can install: ${cli} plugin available\n`);
     return;
   }
 
@@ -90,12 +92,12 @@ export async function listPlugins(args = []) {
   if (unplaced.length > 0) {
     console.log(`\n⚠️  Scheduled tasks that never run (selected-node task with no node selected):`);
     for (const task of unplaced) console.log(`  ${task.plugin}: ${task.command}  [${task.schedule}]`);
-    console.log('  Inspect them with: total-recall automations list --local --source plugin-tasks --state unplaced');
+    console.log(`  Inspect them with: ${cli} automations list --local --source plugin-tasks --state unplaced`);
   }
   if (defaultGaps.length) {
     console.log('\n  Shared default plugins need attention:');
     for (const gap of defaultGaps) console.log(`    - ${gap.error}`);
-    console.log('  Repair shared defaults with: total-recall update --defaults');
+    console.log(`  Repair shared defaults with: ${cli} update --defaults`);
   }
   const modified = plugins.filter(p => p.modified_since_install);
   if (modified.length > 0) {

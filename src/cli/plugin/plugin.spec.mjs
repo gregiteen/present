@@ -51,7 +51,7 @@ describe('CLI Plugin Manager', () => {
   it('prints help message on --help', async () => {
     await run(['plugin', '--help']);
     const output = consoleLogSpy.mock.calls.map(c => c[0]).join('\n');
-    expect(output).toContain('Total Recall — Plugin Management System');
+    expect(output).toContain('Present — Plugin Management System');
     expect(output).toContain('install <source>');
     expect(output).toContain('peer:<host>/<id>');
     expect(output).toContain('list');
@@ -68,7 +68,7 @@ describe('CLI Plugin Manager', () => {
   it('lists plugins in table format', async () => {
     await listPlugins([]);
     const output = consoleLogSpy.mock.calls.map(c => c[0]).join('\n');
-    expect(output).toContain('Total Recall — Installed Plugins');
+    expect(output).toContain('Present — Installed Plugins');
   });
 
   it('lists bundled plugins without any ratings or counts', async () => {

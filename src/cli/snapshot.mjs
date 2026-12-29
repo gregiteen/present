@@ -1,10 +1,11 @@
 import { createSnapshot, listSnapshots, rollbackVault } from '../core/snapshot.mjs';
 import { resolveAgentDir, resolveBrainDir, parseLayerFlag, resolveSurfaceDir } from './agent-dir.mjs';
 import { compileSurface } from '../core/surface.mjs';
+import { resolveCliBrand } from '../core/brand-identity.mjs';
 import path from 'path';
 
 /**
- * total-recall snapshot [command]
+ * snapshot [command]
  *
  * Commands:
  *   create [reason]    Create a new point-in-time snapshot of the vault
@@ -13,10 +14,11 @@ import path from 'path';
  */
 
 function printHelp() {
+  const { cliCommand: cli } = resolveCliBrand();
   console.log(`
-  total-recall snapshot — VFS Point-in-Time Recovery
+  ${cli} snapshot — VFS Point-in-Time Recovery
 
-  Usage: total-recall snapshot <command> [options]
+  Usage: ${cli} snapshot <command> [options]
 
   Commands:
     create [reason]    Create a fast local snapshot of the memory-vault
@@ -75,7 +77,7 @@ export default async function snapshotCli(args) {
     const id = remainingArgs[1];
     if (!id) {
       console.error('❌ You must provide a snapshot ID to rollback to.');
-      console.error('Usage: total-recall snapshot rollback <id>');
+      console.error(`Usage: ${resolveCliBrand().cliCommand} snapshot rollback <id>`);
       process.exit(1);
     }
 

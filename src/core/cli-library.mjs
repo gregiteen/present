@@ -2,6 +2,7 @@ import path from 'node:path';
 /** Passive unified CLI discovery. Never imports or executes registered command handlers. */
 import { buildPluginCatalogWithProviders } from './plugin-catalog.mjs';
 import { harvestAllCliVerbs, formatSubcommandArgs } from './cli-semantic-index.mjs';
+import { resolveCliBrand } from './brand-identity.mjs';
 
 /** Merge existing registries into one deduplicated, scope-resolved command list. */
 export function commandLibraryRows(catalog, {pluginId} = {}) {
@@ -33,11 +34,13 @@ export function commandLibraryRows(catalog, {pluginId} = {}) {
 }
 
 /** One line per command, without manifest dumps or a separate composed-command lookup. */
-export function renderCommandLibrary(rows) {
+export function renderCommandLibrary(rows, { cliName = null } = {}) {
   return rows.map(row=>{
     const flags=[row.kind,row.scope,row.effect,row.callable===false?'inactive':null].filter(Boolean).join('; ');
     const description=String(row.description || 'Use command --help for arguments.').replace(/\s+/g,' ').trim();
-    return `${row.command} [${flags}] — ${description}`;
+    const cmd=cliName ? String(row.command).replace(/^total-recall(?=\s|$)/, cliName) : row.command;
+    const desc=cliName ? description.replace(/\btotal-recall(?=\s)/g, cliName) : description;
+    return `${cmd} [${flags}] — ${desc}`;
   }).join('\n');
 }
 
@@ -48,15 +51,14 @@ export async function buildCliLibrary({projectRoot=process.cwd(),catalog,pluginI
 }
 
 /** Root help and `cli --help` share this complete, on-demand command list. */
-export function resolveInvokedCliName(argv1 = process.argv[1]) {
-  const base = path.basename(String(argv1 || 'total-recall')).replace(/\.(m?js|cjs)$/i, '');
-  return /^[a-z][a-z0-9-]{0,31}$/i.test(base) ? base : 'total-recall';
+export function resolveInvokedCliName(argv1 = process.argv[1], opts = {}) {
+  return resolveCliBrand({ ...opts, argv1 }).cliCommand;
 }
 
 export async function printCliLibrary({projectRoot=process.cwd(),json=false,cliName}={}) {
   const library=await buildCliLibrary({projectRoot});
-  const bin=cliName || resolveInvokedCliName();
+  const bin=cliName || resolveInvokedCliName(process.argv[1], { cwd: projectRoot });
   if(json) console.log(JSON.stringify(library));
-  else console.log(`${bin} — Complete CLI command library\n\nUsage: ${bin} <command> [options]\nSearch: ${bin} cli search "<task>" [--json]\nIndex: ${bin} cli index [--refresh] [--json]\nCommand options: ${bin} <command> --help\n\n${renderCommandLibrary(library.commands)}\n\n${library.commands.length} commands. Includes built-ins, plugin operations and scoped composed commands. Inactive entries are labeled; discovery never activates them.`);
+  else console.log(`${bin} — Complete CLI command library\n\nUsage: ${bin} <command> [options]\nSearch: ${bin} cli search "<task>" [--json]\nIndex: ${bin} cli index [--refresh] [--json]\nCommand options: ${bin} <command> --help\n\n${renderCommandLibrary(library.commands, { cliName: bin })}\n\n${library.commands.length} commands. Includes built-ins, plugin operations and scoped composed commands. Inactive entries are labeled; discovery never activates them.`);
   return library;
 }

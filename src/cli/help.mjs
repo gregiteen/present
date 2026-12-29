@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { resolveCliBrand } from '../core/brand-identity.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -80,8 +81,10 @@ export default async function run(argv) {
   const ssssPath = path.join(ROOT, 'docs', 'SSSS.md');
   const archPath = path.join(ROOT, 'docs', 'ARCHITECTURE.md');
 
+  const { displayName: brandName, cliCommand: cli } = resolveCliBrand();
+
   if (!fs.existsSync(cliRefPath)) {
-    console.error('  ❌ Error: Total Recall CLI reference docs not found.');
+    console.error(`  ❌ Error: ${brandName} CLI reference docs not found.`);
     process.exit(1);
   }
 
@@ -90,7 +93,7 @@ export default async function run(argv) {
   if (!topic) {
     if (isJson) {
       console.log(JSON.stringify({
-        description: "Total Recall Total Recall System Help System",
+        description: `${brandName} Help System`,
         command_documentation_path: cliRefPath,
         available_sections: ["architecture", "ssss", "commands"]
       }, null, 2));
@@ -108,7 +111,7 @@ export default async function run(argv) {
       if (isJson) {
         console.log(JSON.stringify({ topic: 'architecture', content: archContent }, null, 2));
       } else {
-        console.log(`\n\x1b[35m=== TOTAL RECALL ARCHITECTURE ===\x1b[0m\n`);
+        console.log(`\n\x1b[35m=== ${brandName.toUpperCase()} ARCHITECTURE ===\x1b[0m\n`);
         console.log(archContent.slice(0, 3500) + '\n... (truncated for length)');
       }
       return;
@@ -136,7 +139,7 @@ export default async function run(argv) {
       if (isJson) {
         console.log(JSON.stringify({ topic: 'config', content: configContent }, null, 2));
       } else {
-        console.log(`\n\x1b[33m=== TOTAL RECALL CONFIGURATION & SETTINGS ===\x1b[0m\n`);
+        console.log(`\n\x1b[33m=== ${brandName.toUpperCase()} CONFIGURATION & SETTINGS ===\x1b[0m\n`);
         console.log(configContent.trim());
         console.log('\n' + '─'.repeat(60) + '\n');
       }
@@ -167,7 +170,7 @@ export default async function run(argv) {
         documentation: matchedSection
       }, null, 2));
     } else {
-      console.log(`\n\x1b[32m=== Help: total-recall ${topic} ===\x1b[0m\n`);
+      console.log(`\n\x1b[32m=== Help: ${cli} ${topic} ===\x1b[0m\n`);
       // Beautify header-less lines
       const displayContent = matchedSection
         .replace(/^###\s+.*$/m, '')
@@ -199,15 +202,15 @@ export default async function run(argv) {
           console.log(JSON.stringify({ topic: requestedTopic || topic, matches }, null, 2));
           return;
         }
-        console.log(`\n\x1b[34m=== Total Recall Semantic Help: "${requestedTopic || topic}" ===\x1b[0m\n`);
+        console.log(`\n\x1b[34m=== ${brandName} Semantic Help: "${requestedTopic || topic}" ===\x1b[0m\n`);
         console.log('  Top matching CLI verbs:\n');
         for (const m of matches) {
           const badge = m.category === 'plugin'
             ? `\x1b[35m[plugin:${m.namespace}]\x1b[0m`
             : (m.category === 'composed' ? `\x1b[36m[composed]\x1b[0m` : `\x1b[32m[core]\x1b[0m`);
-          console.log(`  • \x1b[1m${m.verb}\x1b[0m ${badge}`);
+          console.log(`  • \x1b[1m${String(m.verb).replace(/^total-recall(?=\s|$)/, cli)}\x1b[0m ${badge}`);
           console.log(`    ${m.description}`);
-          console.log(`    \x1b[2mUsage: ${m.usage} · ${m.effect || 'effect unknown'} · ${m.matchReason || 'catalog match'}\x1b[0m\n`);
+          console.log(`    \x1b[2mUsage: ${String(m.usage).replace(/^total-recall(?=\s|$)/, cli)} · ${m.effect || 'effect unknown'} · ${m.matchReason || 'catalog match'}\x1b[0m\n`);
         }
         console.log('─'.repeat(60) + '\n');
         return;
@@ -217,12 +220,13 @@ export default async function run(argv) {
     }
 
     console.error(`  ❌ Error: No help section found for topic or command: "${topic}"`);
-    console.error(`  Run 'npx total-recall help' to see the complete list of commands.`);
+    console.error(`  Run '${cli} help' to see the complete list of commands.`);
     process.exit(1);
   }
 }
 
 async function printGeneralHelp() {
+  const { displayName: brandName, cliCommand: cli } = resolveCliBrand();
   let actionClassesBlock = '';
   try {
     const { buildPluginCatalog } = await import('../core/plugin-catalog.mjs');
@@ -247,7 +251,7 @@ async function printGeneralHelp() {
       groups.get(label).push(cmd);
     }
     if (groups.size > 0) {
-      const lines = ['\n  \x1b[1mPlugin Action Classes (every plugin has a CLI: `total-recall <plugin> --help`):\x1b[0m'];
+      const lines = [`\n  \x1b[1mPlugin Action Classes (every plugin has a CLI: \`${cli} <plugin> --help\`):\x1b[0m`];
       for (const [label, cmds] of [...groups.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
         lines.push(`    \x1b[36m${label}:\x1b[0m ${cmds.sort().join(', ')}`);
       }
@@ -255,22 +259,23 @@ async function printGeneralHelp() {
     }
   } catch { /* keep core help resilient */ }
 
+  const helpBanner = `${brandName} Interactive Help & Semantic CLI Router`.slice(0, 53).padEnd(53);
   console.log(`
   \x1b[1m\x1b[35m┌─────────────────────────────────────────────────────────┐\x1b[0m
-  \x1b[1m\x1b[35m│  Total Recall Interactive Help & Semantic CLI Router    │\x1b[0m
+  \x1b[1m\x1b[35m│  ${helpBanner}  │\x1b[0m
   \x1b[1m\x1b[35m│  query docs, action classes, and instant intent matches │\x1b[0m
   \x1b[1m\x1b[35m└─────────────────────────────────────────────────────────┘\x1b[0m
 
   \x1b[1mSemantic Intent Discovery ("What do I say to ...?"):\x1b[0m
-    total-recall help "<what do I say to ...>"              Instant semantic match across all core, plugin & composed CLIs
-    total-recall help --language --semantic "<intent>"      Hybrid lexical + vector discovery with effect & safety checks
-    total-recall help --decide "<intent>" [--json]          Typed next-action prediction (Jev decision model + shortlist)
+    ${cli} help "<what do I say to ...>"              Instant semantic match across all core, plugin & composed CLIs
+    ${cli} help --language --semantic "<intent>"      Hybrid lexical + vector discovery with effect & safety checks
+    ${cli} help --decide "<intent>" [--json]          Typed next-action prediction (Jev decision model + shortlist)
 
   \x1b[1mDocumentation & Reference:\x1b[0m
-    npx total-recall help <command>       Get detailed help on a specific subcommand
-    npx total-recall help architecture    View total-recall system & directory architecture
-    npx total-recall help ssss            View SSSS formatting & semantics rules
-    npx total-recall help settings        View comprehensive configuration & environment settings
+    ${cli} help <command>       Get detailed help on a specific subcommand
+    ${cli} help architecture    View ${brandName} system & directory architecture
+    ${cli} help ssss            View SSSS formatting & semantics rules
+    ${cli} help settings        View comprehensive configuration & environment settings
 
   \x1b[1mCore Memory & Knowledge Operations:\x1b[0m
     \x1b[33mremember\x1b[0m, \x1b[33mrecall\x1b[0m, \x1b[33mforget\x1b[0m, \x1b[33medit\x1b[0m, \x1b[33mbrain\x1b[0m, \x1b[33mmap\x1b[0m, \x1b[33mopenwiki\x1b[0m

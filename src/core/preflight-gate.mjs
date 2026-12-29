@@ -66,7 +66,8 @@ export const SWEEP_CONSULT_MS = 15 * 60 * 1000;
 export const GATE_PACKAGE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 const SKILL_PATH = /\/\.(agent|claude)\/skills\//;
-const SATISFYING = /^(?:cd[ \t]+[^\s;&|`<>$()]+[ \t]*&&\s*|env[ \t]+-C[ \t]+[^\s;&|`<>$()]+[ \t]+)?(npx[ \t]+)?(total-recall|node[ \t]+[^\s;&|`<>$()]*bin\/total-recall\.mjs)[ \t]+(tr-preflight|preflight|context|compact|recall|rules|help|--help)([ \t]+[^;&|`<>$()\n]*)?$/;
+const CLI_BIN_NAMES = new Set(['total-recall', 'present', 'prsnt']);
+const SATISFYING = /^(?:cd[ \t]+[^\s;&|`<>$()]+[ \t]*&&\s*|env[ \t]+-C[ \t]+[^\s;&|`<>$()]+[ \t]+)?(npx[ \t]+)?(total-recall|present|prsnt|node[ \t]+[^\s;&|`<>$()]*bin\/(?:total-recall|present)\.mjs)[ \t]+(tr-preflight|preflight|context|compact|recall|rules|help|--help)([ \t]+[^;&|`<>$()\n]*)?$/;
 const LIVE_IN_DOUBLE_QUOTES = /\$\(|\$\{(?!\w+\})|`/;
 
 /**
@@ -109,7 +110,7 @@ export function isSatisfyingCommand(command) {
   return SATISFYING.test(blankLiterals(String(command || '').trim()));
 }
 
-const PLAIN_TR = /^(?:cd\s+\S+\s*&&\s*|env\s+-C\s+\S+\s+)?(npx\s+)?(total-recall|node\s+\S*bin\/total-recall\.mjs)\s/;
+const PLAIN_TR = /^(?:cd\s+\S+\s*&&\s*|env\s+-C\s+\S+\s+)?(npx\s+)?(total-recall|present|prsnt|node\s+\S*bin\/(?:total-recall|present)\.mjs)\s/;
 
 /** One Total Recall command with nothing chained after it. Quoted arguments may hold anything. */
 export function isPlainTotalRecall(command) {
@@ -142,7 +143,7 @@ export function isSubagentPayload(payload) {
 /** True when the command is one plain acknowledgement, whatever its quoted task says. */
 export function isAckCommand(command) {
   return isSatisfyingCommand(command)
-    && /total-recall(?:\.mjs)?[ \t]+(?:tr-preflight|preflight)[ \t]+(?:--ack|ack)(?:[ \t]|$)/.test(blankLiterals(String(command || '').trim()));
+    && /(?:total-recall|present|prsnt)(?:\.mjs)?[ \t]+(?:tr-preflight|preflight)[ \t]+(?:--ack|ack)(?:[ \t]|$)/.test(blankLiterals(String(command || '').trim()));
 }
 
 export function isAckContinuation(command) {
@@ -153,13 +154,13 @@ export function isAckContinuation(command) {
 export function capsuleVerb(command) {
   if (!isSatisfyingCommand(command)) return null;
   if (isAckCommand(command)) return 'ack';
-  return /total-recall(?:\.mjs)?[ \t]+context(?:[ \t]|$)/.test(blankLiterals(String(command || '').trim())) ? 'context' : null;
+  return /(?:total-recall|present|prsnt)(?:\.mjs)?[ \t]+context(?:[ \t]|$)/.test(blankLiterals(String(command || '').trim())) ? 'context' : null;
 }
 
 /** True when the command asks whether this agent may work, which it cannot answer unless the gate names the agent. */
 export function isCheckCommand(command) {
   return isSatisfyingCommand(command)
-    && /total-recall(?:\.mjs)?[ \t]+(?:tr-preflight|preflight)[ \t]+(?:--check|check)(?:[ \t]|$)/.test(blankLiterals(String(command || '').trim()));
+    && /(?:total-recall|present|prsnt)(?:\.mjs)?[ \t]+(?:tr-preflight|preflight)[ \t]+(?:--check|check)(?:[ \t]|$)/.test(blankLiterals(String(command || '').trim()));
 }
 
 /** The folder an acknowledgement applies to, from `--repo <name>` or a leading `cd`/`env -C`. */
@@ -209,7 +210,7 @@ function isOwnerSearch(command) {
   const raw = String(command || '').trim();
   const prefix = /^(?:cd[ \t]+("[^"]*"|'[^']*'|[^\s;&|`<>$()]+)[ \t]*&&[ \t]*|env[ \t]+-C[ \t]+("[^"]*"|'[^']*'|[^\s;&|`<>$()]+)[ \t]+)/.exec(raw);
   const text = prefix ? raw.slice(prefix[0].length) : raw;
-  if (!/^(?:(?:npx[ \t]+)?total-recall|node[ \t]+[^\s;&|`<>$()]*bin\/total-recall\.mjs)[ \t]+fs[ \t]+grep[ \t]+[^\n]+$/.test(text)) return false;
+  if (!/^(?:(?:npx[ \t]+)?(?:total-recall|present|prsnt)|node[ \t]+[^\s;&|`<>$()]*bin\/(?:total-recall|present)\.mjs)[ \t]+fs[ \t]+grep[ \t]+[^\n]+$/.test(text)) return false;
   // A redirect (`>`, `>>`, `<`) is a shell operator, not a word; shellCommands keeps it
   // inside a word, so check the raw text for any operator before trusting the parse.
   if (/[|&;`$()<>]/.test(blankLiterals(text))) return false;
@@ -218,9 +219,9 @@ function isOwnerSearch(command) {
   const words = commands[0].words;
   if (words.some(w => /[|&;`$]/.test(w))) return false;
   let i = 0;
-  if (words[i] === 'npx' && words[i + 1] === 'total-recall') i = 2;
-  else if (words[i] === 'total-recall') i = 1;
-  else if (words[i] === 'node' && /bin\/total-recall\.mjs$/.test(words[i + 1] || '')) i = 2;
+  if (words[i] === 'npx' && CLI_BIN_NAMES.has(words[i + 1])) i = 2;
+  else if (CLI_BIN_NAMES.has(words[i])) i = 1;
+  else if (words[i] === 'node' && /bin\/(?:total-recall|present)\.mjs$/.test(words[i + 1] || '')) i = 2;
   else return false;
   return words[i] === 'fs' && words[i + 1] === 'grep' && Boolean(words[i + 2]);
 }
@@ -234,7 +235,7 @@ function isOwnerSearch(command) {
 export function isComposedOwnerSearch(command) {
   const raw = String(command || '').trim();
   if (isOwnerSearch(raw)) return false;
-  return /^(?:cd[ \t]+(?:"[^"]*"|'[^']*'|[^\s;&|`<>$()]+)[ \t]*&&[ \t]*|env[ \t]+-C[ \t]+(?:"[^"]*"|'[^']*'|[^\s;&|`<>$()]+)[ \t]+)?total-recall fs grep[ \t]+\S/.test(raw);
+  return /^(?:cd[ \t]+(?:"[^"]*"|'[^']*'|[^\s;&|`<>$()]+)[ \t]*&&[ \t]*|env[ \t]+-C[ \t]+(?:"[^"]*"|'[^']*'|[^\s;&|`<>$()]+)[ \t]+)?(?:total-recall|present|prsnt) fs grep[ \t]+\S/.test(raw);
 }
 
 // The usage the gate prints carries `<text>` and `[paths]` placeholders. They are literal text
@@ -245,14 +246,15 @@ const TRACKED_SEARCH_PLACEHOLDERS = / -e '<text>' -- \[paths\]/g;
 function isTrackedSearch(command) {
   const text = String(command || '').trim();
   const guarded = text.replace(TRACKED_SEARCH_PLACEHOLDERS, match => match.replace(/[^\w./ =:\t'-]/g, ''));
-  if (!/^total-recall git (?:-C \S+ )?-c /.test(text) || !/^[\w./ =:\t'"-]+$/.test(blankLiterals(guarded, /[$`]/))) return false;
+  if (!/^(?:total-recall|present|prsnt) git (?:-C \S+ )?-c /.test(text) || !/^[\w./ =:\t'"-]+$/.test(blankLiterals(guarded, /[$`]/))) return false;
   const commands = shellCommands(text);
   if (commands.length !== 1) return false;
   const prefix = TRACKED_SEARCH.split(' ');
   const { words } = commands[0];
-  const normalized = (words[0] === 'total-recall' && words[1] === 'git' && words[2] === '-C' && words[3])
-    ? [words[0], words[1], ...words.slice(4)]
-    : words;
+  const headNorm = CLI_BIN_NAMES.has(words[0]) ? ['total-recall', ...words.slice(1)] : words;
+  const normalized = (headNorm[0] === 'total-recall' && headNorm[1] === 'git' && headNorm[2] === '-C' && headNorm[3])
+    ? [headNorm[0], headNorm[1], ...headNorm.slice(4)]
+    : headNorm;
   if (!prefix.every((word, index) => normalized[index] === word)) return false;
   // The prefix ends with `-e`, so the first pattern is the word right after it. Further
   // `-e <text>` pairs are allowed before `--`; the recommendation prints exactly one.
@@ -510,7 +512,7 @@ function remoteCommand(name, words) {
     while (i < words.length && words[i].startsWith('-')) i += SSH_VALUE_FLAGS.has(words[i]) ? 2 : 1;
     return i + 1 < words.length ? words.slice(i + 1) : null;
   }
-  if (name === 'total-recall' && words[1] === 'mesh' && (words[2] === 'exec' || words[2] === 'ssh')) {
+  if (CLI_BIN_NAMES.has(name) && words[1] === 'mesh' && (words[2] === 'exec' || words[2] === 'ssh')) {
     let i = 3;
     while (i < words.length && words[i].startsWith('-') && words[i] !== '--') i += MESH_VALUE_FLAGS.has(words[i]) ? 2 : 1;
     i += 1; // the node
@@ -527,7 +529,7 @@ function classify(words, heredoc, ctx, depth) {
   const name = path.basename(words[0]).toLowerCase();
   if (SEARCH_TOOLS.has(name)) return `\`${name}\` searches text`;
   if (name === 'git') return gitSearch(words.slice(1));
-  if (name === 'total-recall' && words[1] === 'git') return gitSearch(words.slice(2));
+  if (CLI_BIN_NAMES.has(name) && words[1] === 'git') return gitSearch(words.slice(2));
   const remote = remoteCommand(name, words);
   if (remote) {
     const found = searchEquivalentAt(remote.join(' '), ctx, depth + 1);
@@ -598,7 +600,7 @@ export function searchEquivalent(command, options = {}) {
 /** A repository-wide search used to answer a question, as the DSH `tr-first.sh` rule defined it. */
 export function isRepoSweep(command) {
   const c = String(command || '');
-  if (c.includes('total-recall')) return false;
+  if (/\b(?:total-recall|present|prsnt)\b/.test(c)) return false;
   const sweep = /(^|[\s;&|(])(rg|ripgrep|ag)\s/.test(c)
     || /(^|[\s;&|(])grep\s+(-[A-Za-z]*[rR][A-Za-z]*|--recursive)(\s|$)/.test(c)
     || /(^|[\s;&|(])find\s+(\.|\/Users)/.test(c)
@@ -668,7 +670,7 @@ const DISCOVERY = { plugin: /^(library|list)(\s|$)/ };
  */
 export function skillCommands(command) {
   const names = [];
-  const re = /(?:^|[\s;&|(])(?:npx[ \t]+)?(?:total-recall|\S*bin\/total-recall\.mjs)[ \t]+([a-z][\w-]*)([^;&|\n]*)/g;
+  const re = /(?:^|[\s;&|(])(?:npx[ \t]+)?(?:total-recall|present|prsnt|\S*bin\/(?:total-recall|present)\.mjs)[ \t]+([a-z][\w-]*)([^;&|\n]*)/g;
   for (const match of runnableText(command).matchAll(re)) {
     if (/(^|\s)(--help|-h)(\s|$)/.test(match[2]) || DISCOVERY[match[1]]?.test(match[2].trim())) continue;
     names.push(match[1]);
@@ -679,7 +681,7 @@ export function skillCommands(command) {
 const allow = (rule) => ({ decision: 'allow', rule });
 const deny = (rule, reason, fix = ACK_COMMAND) => ({ decision: 'deny', rule, reason, fix });
 
-const GATE_VERB = /(?:^|[\s;&|(])(?:npx[ \t]+)?(?:total-recall|\S*bin\/total-recall\.mjs)[ \t]+(tr-preflight|preflight|context|compact|recall|rules|help)\b/;
+const GATE_VERB = /(?:^|[\s;&|(])(?:npx[ \t]+)?(?:total-recall|present|prsnt|\S*bin\/(?:total-recall|present)\.mjs)[ \t]+(tr-preflight|preflight|context|compact|recall|rules|help)\b/;
 /** Say what stays open, from GATE_VERB itself: a message naming fewer verbs hid the `rules` repair path (R-RB1). */
 export const OPEN_COMMANDS = `Until then only these Total Recall commands run, each on its own: ${GATE_VERB.source.match(/\(tr-preflight[^)]*\)/)[0].slice(1, -1).split('|').join(', ')}; \`rules audit|draft|apply|prune\` repairs a failing rules check.`;
 const CD_PREFIX = /^cd[ \t]+[^\s;&|`<>$()]+[ \t]*&&\s*/;
@@ -710,7 +712,7 @@ function ackCommandFor(deps = {}) {
 /** A foreground code-quality run/test, not already backgrounded by the agent or the harness. */
 function isLongForegroundRun(call) {
   const command = String(call?.command || '');
-  if (!/\btotal-recall\b[^\n]*\bcode-quality\s+(?:run|test)\b/.test(command)) return false;
+  if (!/\b(?:total-recall|present|prsnt)\b[^\n]*\bcode-quality\s+(?:run|test)\b/.test(command)) return false;
   if (/--background\b/.test(command)) return false;
   if (call?.run_in_background === true || call?.background === true || call?.runInBackground === true) return false;
   return true;
@@ -1220,11 +1222,11 @@ export function directMetaharnessDenial(command) {
     if (!unwrapped.length) continue;
     let args = null;
     const base = path.basename(unwrapped[0]).toLowerCase();
-    if (base === 'total-recall' || base === 'present') {
+    if (CLI_BIN_NAMES.has(base)) {
       args = unwrapped.slice(1);
-    } else if (base === 'npx' && unwrapped[1] && /^(?:total-recall|total-recall-brain|present)$/i.test(unwrapped[1])) {
+    } else if (base === 'npx' && unwrapped[1] && /^(?:total-recall|total-recall-brain|present|present-cli|prsnt)$/i.test(unwrapped[1])) {
       args = unwrapped.slice(2);
-    } else if (/^(?:node|nodejs)$/.test(base) && unwrapped[1] && /total-recall\.mjs$/i.test(unwrapped[1])) {
+    } else if (/^(?:node|nodejs)$/.test(base) && unwrapped[1] && /(?:total-recall|present)\.mjs$/i.test(unwrapped[1])) {
       args = unwrapped.slice(2);
     }
     if (!args || args.length < 2) continue;

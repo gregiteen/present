@@ -80,7 +80,7 @@ describe('init --project', () => {
       expect(result.signal).toBeNull();
       expect(result.code).toBe(0);
       expect(result.stdout).toBe('');
-      expect(result.stderr).toContain('Total Recall initialized! (PROJECT brain)');
+      expect(result.stderr).toContain('Present initialized! (PROJECT brain)');
 
       const brainDir = path.join(repo, '.agent', 'skills', 'total-recall');
       const brainJson = JSON.parse(fs.readFileSync(path.join(brainDir, 'config', 'brain.json'), 'utf8'));

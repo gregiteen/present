@@ -377,7 +377,7 @@ export async function createPlugin(args = [], {
 
   const licenseId = isCommercial ? "UNLICENSED" : "MIT";
   const manifest = {
-    $schema: "https://github.com/gregiteen/total-recall/blob/main/metadata.plugin.schema.json",
+    $schema: "https://github.com/gregiteen/present/blob/main/metadata.plugin.schema.json",
     id,
     name: pluginName,
     version: "0.1.0",

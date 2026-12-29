@@ -197,8 +197,10 @@ async function main() {
       if (fs.existsSync(integrationPath)) {
         const action = args[1];
         if (!action) {
+          const { resolveCliBrand } = await import('../src/core/brand-identity.mjs');
+          const cli = resolveCliBrand().cliCommand;
           console.error(`Error: Missing action name for service "${command}".`);
-          console.error(`Usage: npx total-recall ${command} <action> [options]`);
+          console.error(`Usage: ${cli} ${command} <action> [options]`);
           process.exit(1);
         }
 
@@ -244,8 +246,10 @@ async function main() {
       process.exit(1);
     }
 
+    const { resolveCliBrand } = await import('../src/core/brand-identity.mjs');
+    const cli = resolveCliBrand().cliCommand;
     console.error(`Unknown command: ${command}`);
-    console.error(`Run 'total-recall --help' for usage.`);
+    console.error(`Run '${cli} --help' for usage.`);
     process.exit(1);
   }
 

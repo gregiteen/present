@@ -289,7 +289,7 @@ describe('Lesson Review status in the capsule', () => {
   it.each(['running', 'paused'])('reports %s and how to flag', async (state) => {
     const out = await compile({ state });
     expect(out.context).toContain(`## Lesson Review: ${state} —`);
-    expect(out.context).toContain('total-recall flag');
+    expect(out.context).toContain('present flag');
   });
   it.each(['enabled', 'paused', 'inactive', 'unknown'])('reports Metaharness %s', async (state) => {
     const out = await compileContext({ nodes: [rule], actions: ['read'], projectRoot: '/project', includeKnowledge: false, metaharness: { state } });
