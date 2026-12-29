@@ -651,13 +651,14 @@ export function skillOfPayload(payload) {
 
 /**
  * Whether a path is one of a repository's Project Manager documents. The five-document suite
- * lives under `docs/projects/<state>/<PROJECT>/`: AUDIT, PRD, ARCHITECTURE, DEVELOPMENT_PLAN
+ * lives under `docs/projects/<state>/<PROJECT>/` (Git-backed) or `project-docs/<state>/<PROJECT>/`
+ * (vault-backed via `project-manager init-vault`): AUDIT, PRD, ARCHITECTURE, DEVELOPMENT_PLAN
  * and PROJECT_TRACKER. The match is on the file name only, so the same rule holds for every
  * repository and every harness.
  */
 export function isProjectDocPath(target) {
   const norm = String(target || '').replace(/\\/g, '/');
-  if (!/(?:^|\/)docs\/projects\/(?:in-progress|planned|completed|archived)\/[^/]+\/[^/]+\.md$/i.test(norm)) return false;
+  if (!/(?:^|\/)(?:docs\/projects|project-docs)\/(?:in-progress|planned|completed|archived)\/[^/]+\/[^/]+\.md$/i.test(norm)) return false;
   return /(?:^|[\/_])(?:PROJECT_)?(?:AUDIT|PRD|ARCHITECTURE|DEVELOPMENT_PLAN|DEV_PLAN|TRACKER)\.md$/i.test(norm);
 }
 

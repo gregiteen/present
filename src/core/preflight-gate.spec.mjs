@@ -742,8 +742,11 @@ describe('Project Manager before task work', () => {
     expect(isProjectDocPath('docs/projects/in-progress/X/X_ARCHITECTURE.md')).toBe(true);
     expect(isProjectDocPath('docs/projects/in-progress/X/X_DEVELOPMENT_PLAN.md')).toBe(true);
     expect(isProjectDocPath('docs/projects/in-progress/X/X_PROJECT_TRACKER.md')).toBe(true);
+    expect(isProjectDocPath('.agent/skills/total-recall/project-docs/in-progress/OSS/OSS_AUDIT.md')).toBe(true);
+    expect(isProjectDocPath('/repo/.agent/skills/total-recall/project-docs/in-progress/OSS/OSS_PROJECT_TRACKER.md')).toBe(true);
     expect(isProjectDocPath('src/app.mjs')).toBe(false);
     expect(isProjectDocPath('docs/projects/in-progress/X/notes.md')).toBe(false);
+    expect(isProjectDocPath('project-docs/in-progress/X/notes.md')).toBe(false);
     expect(isProjectDocPath('README.md')).toBe(false);
   });
 });

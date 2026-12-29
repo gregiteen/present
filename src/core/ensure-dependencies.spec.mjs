@@ -521,4 +521,42 @@ describe('ensureDependencies never wipes a working tree it can trust', () => {
     expect(result.error).toContain("Run 'npm install' there yourself");
     expect(run).not.toHaveBeenCalled();
   });
+
+  it('accepts a pnpm shared-store tree when pendingBuilds are all listed in ignoredBuilds', async () => {
+    const pnpmRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tr-pnpm-ignored-')));
+    try {
+      const manifest = { name: 'fixture', version: '1.0.0', packageManager: 'pnpm@12.29.0', dependencies: { zod: '4.4.3' } };
+      const lockContent = 'lockfileVersion: "9.0"\nimporters:\n  .:\n    dependencies:\n      zod:\n        specifier: 4.4.3\n        version: 4.4.3\n';
+      const store = path.join(pnpmRoot, 'test-store', 'v11');
+      const target = path.join(store, 'links', 'zod', 'node_modules', 'zod');
+      fs.writeFileSync(path.join(pnpmRoot, 'package.json'), JSON.stringify(manifest));
+      fs.writeFileSync(path.join(pnpmRoot, 'pnpm-workspace.yaml'), 'nodeLinker: isolated\nvirtualStoreType: global\npackageImportMethod: auto\n');
+      fs.writeFileSync(path.join(pnpmRoot, 'pnpm-lock.yaml'), lockContent);
+      fs.mkdirSync(target, { recursive: true });
+      fs.writeFileSync(path.join(target, 'package.json'), JSON.stringify({ name: 'zod', version: '4.4.3' }));
+      fs.mkdirSync(path.join(pnpmRoot, 'node_modules', '.pnpm'), { recursive: true });
+      fs.symlinkSync(target, path.join(pnpmRoot, 'node_modules', 'zod'), 'dir');
+      fs.writeFileSync(path.join(pnpmRoot, 'node_modules', '.pnpm', 'lock.yaml'), lockContent);
+      const writeModulesYaml = (pending, ignored) => {
+        fs.writeFileSync(
+          path.join(pnpmRoot, 'node_modules', '.modules.yaml'),
+          JSON.stringify({
+            packageManager: 'pnpm@12.29.0',
+            nodeLinker: 'isolated',
+            storeDir: store,
+            virtualStoreDir: path.join(store, 'links'),
+            included: { dependencies: true, devDependencies: true, optionalDependencies: true },
+            pendingBuilds: pending,
+            ignoredBuilds: ignored,
+          }),
+        );
+      };
+      writeModulesYaml(['bcrypt@6.0.0', 'better-sqlite3@12.11.1'], ['bcrypt@6.0.0', 'better-sqlite3@12.11.1', 'esbuild@0.25.12']);
+      expect(await pnpmSharedTreeMatchesLock(pnpmRoot, manifest, () => ({ configured: false }))).toBe(true);
+      writeModulesYaml(['bcrypt@6.0.0', 'sharp@0.33.0'], ['bcrypt@6.0.0']);
+      expect(await pnpmSharedTreeMatchesLock(pnpmRoot, manifest, () => ({ configured: false }))).toBe(false);
+    } finally {
+      fs.rmSync(pnpmRoot, { recursive: true, force: true });
+    }
+  });
 });

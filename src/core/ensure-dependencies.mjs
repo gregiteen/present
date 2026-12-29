@@ -82,7 +82,8 @@ export async function pnpmSharedTreeMatchesLock(root, manifest, storage = depend
     const record=JSON.parse(fs.readFileSync(path.join(modules,'.modules.yaml'),'utf8'));
     if (record.packageManager !== manifest.packageManager || record.nodeLinker !== 'isolated' ||
         !record.included?.dependencies || !record.included?.devDependencies || !record.included?.optionalDependencies ||
-        !Array.isArray(record.pendingBuilds) || record.pendingBuilds.length ||
+        !Array.isArray(record.pendingBuilds) ||
+        record.pendingBuilds.some(entry => !(Array.isArray(record.ignoredBuilds) && record.ignoredBuilds.includes(entry))) ||
         typeof record.storeDir !== 'string' || !path.isAbsolute(record.storeDir) ||
         typeof record.virtualStoreDir !== 'string') return false;
     const store=fs.realpathSync(record.storeDir), links=fs.realpathSync(path.resolve(modules,record.virtualStoreDir));
