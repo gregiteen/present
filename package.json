@@ -144,7 +144,7 @@
     "proxy-addr": "2.0.8",
     "argparse": "2.0.1",
     "minimatch": "^11.0.4",
-    "tar": "8.0.5",
+    "tar": "8.2.3",
     "@gregiteen/ssss-cli": "0.18.0"
   },
   "allowScripts": {
