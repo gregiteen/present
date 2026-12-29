@@ -47,7 +47,7 @@ it('keeps local CLI and installed help usable when Auth is locked', () => {
     expect(capsule.context).toContain('lexical');
     const managerHelp = run('plugin', '--help');
     expect(managerHelp.status, managerHelp.stderr).toBe(0);
-    expect(managerHelp.stdout).toContain('total-recall plugin');
+    expect(managerHelp.stdout).toContain('present plugin');
     const library = run('plugin', 'library', '--json');
     expect(library.status, library.stderr).toBe(0);
     expect(JSON.parse(library.stdout).plugins.some(plugin => plugin.id === 'auth')).toBe(true);

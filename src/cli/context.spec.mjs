@@ -99,7 +99,7 @@ describe('context CLI', () => {
     await context(['deployment', '--action', 'read']);
     const lines = log.mock.calls.at(-1)[0].split('\n');
     expect(lines[0]).toMatch(/^ready:true tokens:\d+ budget:/);
-    expect(lines[1]).toMatch(/^PREFLIGHT: .*never pipe or truncate it.*total-recall tr-preflight --ack/);
+    expect(lines[1]).toMatch(/^PREFLIGHT: .*never pipe or truncate it.*present tr-preflight --ack/);
     expect(lines.slice(2).join('\n')).toContain('Preserve records.');
     // A reader that keeps only the first 3 lines still gets the rule.
     expect(lines.slice(0, 3).join('\n')).toContain('tr-preflight --ack');
