@@ -47,7 +47,102 @@ async function printHelp() {
   return printCliLibrary({ json: process.argv.includes('--json') });
 }
 
+function installOutputLineFilter(rawArgv) {
+  const rest = rawArgv.slice(2);
+  const cmd = rest[0] || '';
+  let headLines = null;
+  let tailLines = null;
+  const cleaned = [];
+  for (let i = 0; i < rest.length; i += 1) {
+    const tok = rest[i];
+    if (tok === '--') { cleaned.push(...rest.slice(i)); break; }
+    if ((tok === '--head' || tok === '--tail') && rest[i + 1] && /^\d+$/.test(rest[i + 1])) {
+      const n = Number(rest[++i]);
+      if (tok === '--head') headLines = n;
+      else tailLines = n;
+      continue;
+    }
+    if (/^--(?:head|tail)=\d+$/.test(tok)) {
+      const [k, v] = tok.slice(2).split('=');
+      if (k === 'head') headLines = Number(v);
+      else tailLines = Number(v);
+      continue;
+    }
+    cleaned.push(tok);
+  }
+  if (headLines === null && tailLines === null) return;
+  const isCapsuleCmd = ['tr-preflight', 'preflight', 'context'].includes(cmd) && !cleaned.includes('--help') && !cleaned.includes('-h');
+  if (isCapsuleCmd) {
+    process.stderr.write('✖ --head and --tail cannot be used on preflight or context capsules; read the complete capsule.\n');
+    process.exit(1);
+  }
+  process.argv = [rawArgv[0], rawArgv[1], ...cleaned];
+  const origWrite = process.stdout.write.bind(process.stdout);
+  if (headLines !== null && headLines > 0) {
+    let emitted = 0;
+    let carry = '';
+    let cut = false;
+    process.stdout.write = (chunk, encoding, cb) => {
+      const callback = typeof encoding === 'function' ? encoding : cb;
+      if (cut) { if (callback) callback(); return true; }
+      const str = carry + (Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk));
+      const parts = str.split('\n');
+      carry = parts.pop() ?? '';
+      const out = [];
+      for (const line of parts) {
+        if (emitted < headLines) {
+          out.push(`${line}\n`);
+          emitted += 1;
+        } else {
+          cut = true;
+          out.push(`… (truncated to --head ${headLines})\n`);
+          break;
+        }
+      }
+      if (out.length) return origWrite(out.join(''), typeof encoding === 'string' ? encoding : undefined, callback);
+      if (callback) callback();
+      return true;
+    };
+    process.on('exit', () => {
+      if (!cut && carry && emitted < headLines) origWrite(`${carry}\n`);
+    });
+  } else if (tailLines !== null && tailLines > 0) {
+    const buf = [];
+    let totalLines = 0;
+    let carry = '';
+    let flushed = false;
+    process.stdout.write = (chunk, encoding, cb) => {
+      const callback = typeof encoding === 'function' ? encoding : cb;
+      const str = carry + (Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk));
+      const parts = str.split('\n');
+      carry = parts.pop() ?? '';
+      for (const line of parts) {
+        totalLines += 1;
+        buf.push(line);
+        if (buf.length > tailLines) buf.shift();
+      }
+      if (callback) callback();
+      return true;
+    };
+    const flushTail = () => {
+      if (flushed) return;
+      flushed = true;
+      if (carry) {
+        totalLines += 1;
+        buf.push(carry);
+        if (buf.length > tailLines) buf.shift();
+        carry = '';
+      }
+      if (totalLines > tailLines) origWrite(`… (${totalLines - tailLines} earlier lines omitted via --tail ${tailLines})\n`);
+      if (buf.length) origWrite(`${buf.join('\n')}\n`);
+    };
+    process.on('beforeExit', flushTail);
+    process.on('exit', flushTail);
+  }
+}
+
 async function main() {
+  installOutputLineFilter(process.argv);
   const args = process.argv.slice(2);
   const command = args[0];
   // `secret`/`secrets` are not core commands — credentials belong to the auth

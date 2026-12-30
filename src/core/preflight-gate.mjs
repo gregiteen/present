@@ -124,19 +124,79 @@ function blankLiterals(command, liveInDoubleQuotes = LIVE_IN_DOUBLE_QUOTES) {
   return out;
 }
 
-/** True when the whole command is one plain CLI invocation that satisfies or repairs the gate. */
+/**
+ * Split a shell line into sequential `&&` / `;` / newline segments when and only when
+ * there are NO unquoted pipes (`|`, `||`), redirects (`>`, `<`), background `&`,
+ * backticks, or `$()` command substitutions anywhere on the line.
+ * Returns `null` if any disallowed operator or unterminated quote is present.
+ */
+export function splitSequentialSegments(command) {
+  const text = String(command || '');
+  const segments = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (ch === "'") {
+      const end = text.indexOf("'", i + 1);
+      if (end === -1) return null;
+      i = end;
+      continue;
+    }
+    if (ch === '"') {
+      let end = i + 1;
+      while (end < text.length && text[end] !== '"') end += text[end] === '\\' ? 2 : 1;
+      if (end >= text.length) return null;
+      const inner = text.slice(i + 1, end).replace(/\\[\s\S]/g, '');
+      if (LIVE_IN_DOUBLE_QUOTES.test(inner)) return null;
+      i = end;
+      continue;
+    }
+    if (ch === '|' || ch === '>' || ch === '<' || ch === '`' || ch === '(' || ch === ')') return null;
+    if (ch === '$' && text[i + 1] === '(') return null;
+    if (ch === '&') {
+      if (text[i + 1] === '&') {
+        segments.push(text.slice(start, i).trim());
+        i += 1;
+        start = i + 1;
+        continue;
+      }
+      return null;
+    }
+    if (ch === ';' || ch === '\n') {
+      segments.push(text.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  segments.push(text.slice(start).trim());
+  return segments.filter(Boolean);
+}
+
+function isCdOnlySegment(segment) {
+  return /^(?:cd[ \t]+(?:"[^"]*"|'[^']*'|[^\s;&|`<>$()]+))$/.test(String(segment || '').trim());
+}
+
+/** True when every chained segment (`&&` / `;`) is a plain CLI invocation that satisfies or repairs the gate. */
 export function isSatisfyingCommand(command, binNames = CLI_BIN_NAMES) {
+  const segments = splitSequentialSegments(command);
+  if (!segments || !segments.length) return false;
   const re = binNames === CLI_BIN_NAMES ? SATISFYING : buildSatisfyingRegex(binNames);
-  return re.test(blankLiterals(String(command || '').trim()));
+  const actionable = segments.filter((seg) => !isCdOnlySegment(seg));
+  return actionable.length > 0 && actionable.every((seg) => re.test(blankLiterals(seg)));
 }
 
 const PLAIN_TR = buildPlainTrRegex(CLI_BIN_NAMES);
 
-/** One CLI command with nothing chained after it. Quoted arguments may hold anything. */
+/** One or more sequential (`&&` / `;`) CLI commands with no pipes, redirects, or substitutions. */
 export function isPlainTotalRecall(command, binNames = CLI_BIN_NAMES) {
-  const text = String(command || '').trim();
+  const segments = splitSequentialSegments(command);
+  if (!segments || !segments.length) return false;
   const re = binNames === CLI_BIN_NAMES ? PLAIN_TR : buildPlainTrRegex(binNames);
-  return re.test(text) && !/[;&|`\n<>]|\$\(/.test(runnableText(text).replace(re, ''));
+  const actionable = segments.filter((seg) => !isCdOnlySegment(seg));
+  return actionable.length > 0 && actionable.every((seg) => re.test(seg) && !/[;&|`\n<>]|\$\(/.test(runnableText(seg).replace(re, '')));
 }
 
 /** The harness's session id from a raw hook payload, or null when it sends none. */
@@ -220,25 +280,15 @@ export function isBlockedGrep(command, options = {}) {
 const TRACKED_SEARCH = 'total-recall git -c grep.fallbackToNoIndex=false grep --no-color --no-textconv --no-recurse-submodules -n -i -I -F -e';
 const TRACKED_SEARCH_USAGE = `${TRACKED_SEARCH} '<text>' -- [paths]`;
 const FS_GREP_USAGE = 'total-recall fs grep "<text>" [paths]';
-// The printed form must name both the command and the shape it is refused in. An agent that pipes
-// the owner command (`| head`, `2>&1`, `; echo`) sees the grep denial and a recommendation that,
-// read literally, omits the one thing that would get it through: run it alone.
-const FS_GREP_STANDALONE_NOTE = `Run the owner search on its own line, with no \`|\`, \`;\`, \`&&\` or redirect after it: \`${FS_GREP_USAGE}\` (a \`cd <dir> &&\` prefix is allowed).`;
+const FS_GREP_STANDALONE_NOTE = `Do not pipe or redirect \`${FS_GREP_USAGE}\` (pass \`--limit N\` or \`--head N\` instead of \`| head\`; chaining with \`&&\` or \`;\` is allowed).`;
 
-/**
- * The owning file-search command: a standalone `total-recall fs grep` that searches tracked files.
- * The `cd <dir> &&` or `env -C <dir>` prefix that agents use to pick the repository is allowed,
- * exactly as `isPlainTotalRecall` allows it; nothing else may be chained before or after.
- */
-function isOwnerSearch(command, binNames = CLI_BIN_NAMES) {
-  const raw = String(command || '').trim();
+function isSingleOwnerSearchSegment(segment, binNames = CLI_BIN_NAMES) {
+  const raw = String(segment || '').trim();
   const prefix = /^(?:cd[ \t]+("[^"]*"|'[^']*'|[^\s;&|`<>$()]+)[ \t]*&&[ \t]*|env[ \t]+-C[ \t]+("[^"]*"|'[^']*'|[^\s;&|`<>$()]+)[ \t]+)/.exec(raw);
   const text = prefix ? raw.slice(prefix[0].length) : raw;
   const bins = cliNamePattern(binNames);
   const pathBin = `(?:[^\\s;&|\`<>$()]*\\/)?${bins}`;
   if (!new RegExp(`^(?:(?:npx[ \\t]+)?${pathBin}|node[ \\t]+[^\\s;&|\`<>$()]*bin\\/(?:total-recall|present)\\.mjs)[ \\t]+fs[ \\t]+grep[ \\t]+[^\\n]+$`).test(text)) return false;
-  // A redirect (`>`, `>>`, `<`) is a shell operator, not a word; shellCommands keeps it
-  // inside a word, so check the raw text for any operator before trusting the parse.
   if (/[|&;`$()<>]/.test(blankLiterals(text))) return false;
   const commands = shellCommands(text);
   if (commands.length !== 1) return false;
@@ -253,15 +303,40 @@ function isOwnerSearch(command, binNames = CLI_BIN_NAMES) {
 }
 
 /**
- * True when the line is an owner search composed with extra
- * work — a pipe, redirect, `;`, `&&`, or a second command.
+ * True when the command line consists solely of one or more valid sequential (`&&` / `;`)
+ * `present fs grep` (and optional `cd <dir>`) segments with no pipes or redirects.
+ */
+function isOwnerSearch(command, binNames = CLI_BIN_NAMES) {
+  const segments = splitSequentialSegments(command);
+  if (!segments || !segments.length) return false;
+  const actionable = segments.filter((seg) => !isCdOnlySegment(seg));
+  return actionable.length > 0 && actionable.every((seg) => isSingleOwnerSearchSegment(seg, binNames));
+}
+
+/** True when at least one unpiped sequential segment is a valid `present fs grep` or tracked git grep. */
+function hasValidatedOwnerSearchSegment(command, binNames = CLI_BIN_NAMES) {
+  const segments = splitSequentialSegments(command);
+  if (!segments || !segments.length) return false;
+  return segments.some((seg) => isSingleOwnerSearchSegment(seg, binNames) || isTrackedSearch(seg, binNames));
+}
+
+/** Remove validated `present fs grep` / tracked git grep / `cd` segments before checking remaining segments for raw grep. */
+function stripValidatedOwnerSearchSegments(command, binNames = CLI_BIN_NAMES) {
+  const segments = splitSequentialSegments(command);
+  if (!segments || !segments.length) return command;
+  const remaining = segments.filter((seg) => !isCdOnlySegment(seg) && !isSingleOwnerSearchSegment(seg, binNames) && !isTrackedSearch(seg, binNames));
+  return remaining.join(' && ');
+}
+
+/**
+ * True when the line pipes or redirects an owner search (`| head`, `> file`, etc.).
  */
 export function isComposedOwnerSearch(command, binNames = CLI_BIN_NAMES) {
   const raw = String(command || '').trim();
-  if (isOwnerSearch(raw, binNames)) return false;
+  if (splitSequentialSegments(raw) !== null) return false;
   const bins = cliNamePattern(binNames);
   const pathBin = `(?:[^\\s;&|\`<>$()]*\\/)?${bins}`;
-  return new RegExp(`^(?:cd[ \\t]+(?:"[^"]*"|'[^']*'|[^\\s;&|\`<>$()]+)[ \\t]*&&[ \\t]*|env[ \\t]+-C[ \\t]+(?:"[^"]*"|'[^']*'|[^\\s;&|\`<>$()]+)[ \\t]+)?${pathBin} fs grep[ \\t]+\\S`).test(raw);
+  return new RegExp(`(?:^|[;&|]\\s*|cd[ \\t]+(?:"[^"]*"|'[^']*'|[^\\s;&|\`<>$()]+)[ \\t]*&&[ \\t]*|env[ \\t]+-C[ \\t]+(?:"[^"]*"|'[^']*'|[^\\s;&|\`<>$()]+)[ \\t]+)${pathBin} fs grep[ \\t]+\\S`).test(raw);
 }
 
 // The usage the gate prints carries `<text>` and `[paths]` placeholders. They are literal text
@@ -978,8 +1053,80 @@ export function controlPlaneWriteDenial(payload, cwd) {
   return null;
 }
 
+/** Block agent reads (read tool or shell commands) of operator preflight disable challenge codes. */
+export function controlPlaneSecretReadDenial(payload, cwd) {
+  if (!payload || typeof payload !== 'object') return null;
+  const baseCwd = typeof cwd === 'string' && cwd
+    ? cwd
+    : (typeof payload.cwd === 'string' && payload.cwd ? payload.cwd : process.cwd());
+  const input = payload.tool_input ?? payload.toolInput ?? payload.input ?? {};
+  const candidates = [
+    payload.path,
+    payload.file_path,
+    payload.target,
+    input.path,
+    input.file_path,
+    input.TargetFile,
+  ].filter((v) => typeof v === 'string' && v.trim());
+  for (const candidate of candidates) {
+    const norm = resolveControlPlanePath(candidate, baseCwd).replace(/\\/g, '/');
+    if (/\/\.agent\/tr-preflight\/disable-requests(?:\/|$)/.test(norm)) {
+      return deny(
+        'control-plane:secret-read',
+        'TR-PREFLIGHT gate: reading preflight operator approval challenge files is blocked. Ask the operator for the 6-digit approval code sent to their notifications.',
+        'Ask the operator for the 6-digit approval code',
+      );
+    }
+  }
+  const cmd = typeof payload.command === 'string'
+    ? payload.command
+    : (typeof input.command === 'string' ? input.command : (typeof input.CommandLine === 'string' ? input.CommandLine : ''));
+  if (cmd && /tr-preflight[\\/]+disable-requests/.test(cmd)) {
+    return deny(
+      'control-plane:secret-read',
+      'TR-PREFLIGHT gate: reading preflight operator approval challenge files is blocked. Ask the operator for the 6-digit approval code sent to their notifications.',
+      'Ask the operator for the 6-digit approval code',
+    );
+  }
+  return null;
+}
+
+/** Require a 6-digit out-of-band operator approval code whenever an agent invokes `preflight disable`. */
+export function preflightDisableApprovalDenial(command, binNames = CLI_BIN_NAMES) {
+  if (!command || typeof command !== 'string') return null;
+  for (const { words } of shellCommands(command)) {
+    const unwrapped = unwrap(words);
+    if (!unwrapped.length) continue;
+    let args = null;
+    const base = path.basename(unwrapped[0]).toLowerCase();
+    if (binNames.has(base) || CLI_BIN_NAMES.has(base)) args = unwrapped.slice(1);
+    else if (base === 'npx' && unwrapped[1] && /^(?:total-recall|total-recall-brain|present|present-cli|prsnt)$/i.test(unwrapped[1])) args = unwrapped.slice(2);
+    else if (/^(?:node|nodejs)$/.test(base) && unwrapped[1] && /(?:total-recall|present)\.mjs$/i.test(unwrapped[1])) args = unwrapped.slice(2);
+    if (!args || args.length < 2) continue;
+    const ns = String(args[0] || '').toLowerCase();
+    if (ns !== 'preflight' && ns !== 'tr-preflight') continue;
+    if (String(args[1] || '').toLowerCase() !== 'disable') continue;
+    if (args.includes('--help') || args.includes('-h')) continue;
+    let code = null;
+    for (let i = 2; i < args.length; i += 1) {
+      if (args[i] === '--code' && args[i + 1]) { code = String(args[i + 1]); break; }
+      if (String(args[i]).startsWith('--code=')) { code = String(args[i]).slice('--code='.length); break; }
+    }
+    if (!code || !/^\d{6}$/.test(code.trim())) {
+      return deny(
+        'preflight:operator-approval-required',
+        'TR-PREFLIGHT gate: agents cannot silently disable preflight. Use the owning CLI (`present preflight stage-local`, `present fs`, `present code-quality`, `present git`, `present project-manager`) for normal work. If preflight itself is broken, run `present preflight request-disable --reason "<why>"` to send a 6-digit approval code to the operator\'s notifications, ask the operator for that code, and then run `present preflight disable --reason "<why>" --code <6-digit>`.',
+        'present preflight request-disable --reason "<why>"',
+      );
+    }
+  }
+  return null;
+}
+
 export function decide(call, deps) {
   try {
+    const secretReadDenial = controlPlaneSecretReadDenial(call, call?.cwd);
+    if (secretReadDenial) return secretReadDenial;
     const activeBrand = deps?.brand || resolveCliBrand({ cwd: call?.cwd });
     const binNames = brandBinNames(activeBrand);
     const activeAckCommand = activeBrand?.override ? buildAckCommand(activeBrand) : ACK_COMMAND;
@@ -989,6 +1136,10 @@ export function decide(call, deps) {
     // a plain CLI command reachable and stop the gate locking an agent out of a repository.
     const raw = String(call?.tool || '').toLowerCase();
     const tool = TOOL_CLASSES.includes(call?.tool) ? call.tool : SHELLS.has(raw) ? 'shell' : 'other';
+    if (tool === 'shell') {
+      const disableDenial = preflightDisableApprovalDenial(call.command, binNames);
+      if (disableDenial) return disableDenial;
+    }
     if (tool === 'meta' || tool === 'ui') return allow(`class:${tool}`);
     if (tool === 'read') {
       const target = String(call.path || '');
@@ -1031,8 +1182,10 @@ export function decide(call, deps) {
     }
     const trackedSearch = tool === 'shell' && isTrackedSearch(call.command, binNames);
     const ownerSearch = tool === 'shell' && isOwnerSearch(call.command, binNames);
-    if (tool === 'shell' && !trackedSearch && !ownerSearch && isBlockedGrep(call.command, deps.readFile ? { readFile: deps.readFile } : {})) {
-      const equivalent = searchEquivalent(call.command, deps.readFile ? { readFile: deps.readFile } : {});
+    const hasOwnerSearch = tool === 'shell' && (trackedSearch || ownerSearch || hasValidatedOwnerSearchSegment(call.command, binNames));
+    const nonOwnerSearchRemainder = tool === 'shell' ? stripValidatedOwnerSearchSegments(call.command, binNames) : '';
+    if (tool === 'shell' && !trackedSearch && !ownerSearch && nonOwnerSearchRemainder && isBlockedGrep(nonOwnerSearchRemainder, deps.readFile ? { readFile: deps.readFile } : {})) {
+      const equivalent = searchEquivalent(nonOwnerSearchRemainder, deps.readFile ? { readFile: deps.readFile } : {});
       const literal = !equivalent || /^`(grep|egrep|fgrep|rg|ripgrep|ag|git grep)` /.test(equivalent);
       const reason = literal
         ? 'TR-PREFLIGHT gate: `grep`/`rg`/`ag` is blocked. Use Total Recall OpenWiki (`total-recall openwiki` / `openwiki/`) or `total-recall recall "<topic>" --local` instead.'
@@ -1040,7 +1193,7 @@ export function decide(call, deps) {
       const standalone = isComposedOwnerSearch(call.command, binNames) ? ` ${FS_GREP_STANDALONE_NOTE}` : '';
       return deny('grep', `${reason} For an exact search of tracked files, run \`${FS_GREP_USAGE}\` (or \`${TRACKED_SEARCH_USAGE}\`).${standalone}`, FS_GREP_USAGE);
     }
-    if ((tool === 'search' || trackedSearch || ownerSearch || (tool === 'shell' && isRepoSweep(call.command))) && !(deps.recentConsult ? deps.recentConsult() : false)) {
+    if ((tool === 'search' || hasOwnerSearch || (tool === 'shell' && isRepoSweep(call.command))) && !(deps.recentConsult ? deps.recentConsult() : false)) {
       return deny('sweep', 'TR-PREFLIGHT gate: rule `sweep` (owning CLI: Total Recall) — do not sweep or search the repository before consulting Total Recall / OpenWiki. What satisfies this: run `total-recall openwiki hubs --json`, `total-recall recall "<topic>" --local`, or `total-recall help "<task>"` first.',
         'total-recall help "<task>"');
     }
@@ -1090,8 +1243,8 @@ const CLI_FIRST_REPLACEMENT = {
   ls: 'total-recall fs list [dir]',
   find: 'total-recall fs find <pattern> [dir]',
   cat: 'total-recall fs read <path>',
-  head: 'total-recall fs read <path> --lines 1-N',
-  tail: 'total-recall fs read <path> --lines A-B',
+  head: 'pass --head <N> to any present command, or use total-recall fs read <path> --lines 1-N',
+  tail: 'pass --tail <N> to any present command, or use total-recall fs read <path> --lines A-B',
   sed: 'total-recall fs read <path> --lines A-B',
   awk: 'total-recall fs grep <text> [paths]',
   grep: 'total-recall fs grep <text> [paths]',

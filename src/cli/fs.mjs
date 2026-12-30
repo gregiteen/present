@@ -48,6 +48,11 @@ export function safePath(target, base = process.cwd(), { allowOutside = false } 
   const resolved = path.resolve(base, target);
   let real = resolved;
   try { real = fs.realpathSync(resolved); } catch { /* missing: still check lexically */ }
+  const norm = real.replace(/\\/g, '/');
+  const lexNorm = resolved.replace(/\\/g, '/');
+  if (/\/\.agent\/tr-preflight\/disable-requests(?:\/|$)/.test(norm) || /\/\.agent\/tr-preflight\/disable-requests(?:\/|$)/.test(lexNorm)) {
+    throw new Error('Reading preflight operator approval challenge files is forbidden.');
+  }
   if (!allowOutside) {
     let baseReal = base;
     try { baseReal = fs.realpathSync(base); } catch { /* keep base */ }

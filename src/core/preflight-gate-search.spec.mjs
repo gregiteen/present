@@ -95,22 +95,32 @@ describe('tracked text search through the Git owner', () => {
     // Greg's question 2026-12-19: "HOW IS ANOTHER AGENT GOING TO KNOW NOT TO PIPE IT FIRST" —
     // the denial recommended `total-recall fs grep "<text>" [paths]` and said nothing about the
     // pipe being the reason, so an agent read the recommendation as satisfied by its piped line.
+    // Sequential `&&` / `;` chaining with valid Present commands is allowed, while pipes/redirects
+    // (`|`, `>`) on `fs grep` explain how to limit output without piping, and chained raw shell (`ls`)
+    // is refused by `cli-first`.
     for (const command of [
       'total-recall fs grep x | head -3',
       'total-recall fs grep x | sh',
       'cd /repo && total-recall fs grep x | head -3 | cat',
-      'total-recall fs grep x; ls',
-      'cd /repo && total-recall fs grep needle src && ls',
       'total-recall fs grep needle src > out.txt',
     ]) {
       const answer = decide(shell(command), consulted);
       expect(answer.decision, command).toBe('deny');
       expect(answer.rule, command).toBe('grep');
-      expect(answer.reason, command).toContain('on its own line');
-      expect(answer.reason, command).toContain('no `|`, `;`, `&&` or redirect');
+      expect(answer.reason, command).toContain('Do not pipe or redirect');
+      expect(answer.reason, command).toContain('--head N');
     }
+    for (const command of [
+      'total-recall fs grep x; ls',
+      'cd /repo && total-recall fs grep needle src && ls',
+    ]) {
+      const answer = decide(shell(command), consulted);
+      expect(answer.decision, command).toBe('deny');
+      expect(answer.rule, command).toBe('cli-first');
+    }
+    expect(decide(shell('cd /repo && total-recall fs grep needle src && total-recall alerts --help'), consulted).decision).toBe('allow');
     // A plain raw grep keeps the short recommendation: there is no composed owner call to explain.
-    expect(decide(shell('grep -n needle src'), consulted).reason).not.toContain('on its own line');
+    expect(decide(shell('grep -n needle src'), consulted).reason).not.toContain('Do not pipe or redirect');
   });
 
   it('names the admitted command in raw search denials', () => {

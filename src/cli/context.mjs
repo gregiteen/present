@@ -264,7 +264,10 @@ export function matchRoutedSkills(query, projectRoot, skillIndex = {}, actions =
   ].filter(Boolean);
   const actionSet = new Set((Array.isArray(actions) ? actions : []).map(a => String(a || '').trim().toLowerCase()));
   const actionAutoSkills = new Set();
-  if (actionSet.has('edit') || actionSet.has('test') || actionSet.has('publish')) actionAutoSkills.add('git');
+  if (actionSet.has('read') || actionSet.has('edit') || actionSet.has('test') || actionSet.has('publish')) {
+    actionAutoSkills.add('git');
+    actionAutoSkills.add('openwiki');
+  }
   if (actionSet.has('test') || actionSet.has('build') || actionSet.has('publish')) actionAutoSkills.add('code-quality');
   return ids.filter(id => {
     const normalized = String(id).trim().toLowerCase();

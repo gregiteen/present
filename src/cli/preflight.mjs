@@ -13,8 +13,8 @@ import { globalBrainDirFor, isBrainEnabled, resolveRegisteredRepoRoot } from '..
 import { projectActivationOverride, readActivationRecord } from '../core/plugin-state.mjs';
 import { GATE_MODES, gateConfigPath, projectBrainDir, readGateLayers, resolveGateMode, writeGateMode } from '../core/gate-mode.mjs';
 import { installHarnessHooks, installPreflightAdapter, loadGateAdapters } from '../core/harness-hooks.mjs';
-import { ackDirectory, callerArguments, capsuleVerb, decide, gatePackageBroken, OPEN_COMMANDS, isAckCommand, isAckContinuation, isCheckCommand, isProjectDocPath, isSubagentPayload, nativeToolOf, sessionOf, skillOfPath, skillOfPayload, SWEEP_CONSULT_MS, whenGateFails } from '../core/preflight-gate.mjs';
-import { readPreflightSwitch } from '../core/preflight-switch.mjs';
+import { ackDirectory, callerArguments, capsuleVerb, controlPlaneSecretReadDenial, decide, gatePackageBroken, OPEN_COMMANDS, isAckCommand, isAckContinuation, isCheckCommand, isProjectDocPath, isSubagentPayload, nativeToolOf, sessionOf, skillOfPath, skillOfPayload, splitSequentialSegments, SWEEP_CONSULT_MS, whenGateFails } from '../core/preflight-gate.mjs';
+import { DEFAULT_DISABLE_TTL_MS, MAX_AGENT_DISABLE_TTL_MS, consumePreflightDisableCode, createPreflightDisableRequest, notifyPreflightSwitchEvent, readPreflightSwitch } from '../core/preflight-switch.mjs';
 import { ACK_COMMAND, CAPSULE_REFRESH_MS, acknowledge, readReceipt, canKeepStamps, checkAgentReceipt, checkAnyReceipt, commitDeferredReceipt, findRoot, forgetCapsuleDeliveries, lastArrivalMs, lastCapsuleDelivery, lastConsultMs, lastDelegatedMs, lastSessionAck, lastPromptMs, markArrival, markDelegated, markPrompt, markSessionAck, markSessionAckPending, completeSessionAcknowledgment, markSkillLoaded, noteCaller, pendingRoot, readSkillRuleIndex, recordDecision, recordPendingRoot, sessionHasStanding, sessionKey, readDecisions, skillRuleState, takeCaller, voidSessionAck, sessionReadProjectDocs, sessionUsedProjectManager, touchProjectDocs, touchProjectManager } from '../core/preflight-receipt.mjs';
 import { beginCodexAcknowledgment, checkCodexReceipt, confirmCodexAcknowledgment, continueCodexAcknowledgment, planCodexAcknowledgment, readCodexDelivery, stageCodexAcknowledgment, startCodexDelivery } from '../core/codex-preflight-delivery.mjs';
 import { AGY_MAX_CHUNK_BYTES, AGY_MAX_INLINE_BYTES, INLINE_CAP_BYTES, agyEnvSession, clearAgyDelivery, deliverAgyPart, readAgyPending, stageAgyAcknowledgment } from '../core/agy-preflight-delivery.mjs';
@@ -36,7 +36,10 @@ const USAGE = `Usage: total-recall preflight <command>
   session-start                                             Session-hook entry: compaction or clear voids the session's ack, and the next ack prints the capsule; always exits 0
   codex-ack-post                                            Native Codex result-hook entry: confirm the delivered acknowledgment part
   install [--harness <id>|--all] [--dry-run]                Install the gate for a harness, or for every harness here. Install and update do this.
-  disable [--reason "..."] | enable | status              Operator pause for every harness while fixing the preflight system (hooks stay installed; every gate call announces it).
+  request-disable --reason "..."                            Send a 6-digit single-use approval code to operator notifications to pause preflight for repair.
+  disable --reason "..." [--code <6-digit>] [--ttl-minutes 15] | enable | status
+                                                            Operator pause (default 15m auto-expiry TTL, notified via OS + Operator Alerts).
+  stage-local                                               Verify fast gates, pack immutable .tgz, and install local Present Core snapshot with native bindings.
   mode [enforce] [--plugin <id>] [--repo] [--json]
                                                             Show operator state and configured plugin modes.
                                                             Individual plugins have no off, warn or clear bypass.
@@ -623,6 +626,17 @@ export function normalizeNativeCall(input) {
  */
 async function gate(args) {
   process.exitCode = 2;
+  const rawInput = readStdin() || '{}';
+  let parsedEarly = null;
+  try { parsedEarly = JSON.parse(rawInput); } catch { /* handled below */ }
+  if (parsedEarly && typeof parsedEarly === 'object' && !Array.isArray(parsedEarly)) {
+    const secretRead = controlPlaneSecretReadDenial(parsedEarly, typeof parsedEarly.cwd === 'string' ? parsedEarly.cwd : process.cwd());
+    if (secretRead) {
+      process.stdout.write(`${JSON.stringify(secretRead)}\n`);
+      process.stderr.write(`${secretRead.reason}\n`);
+      return;
+    }
+  }
   // Operator switch: while the preflight system is being fixed, `preflight disable`
   // pauses enforcement in every harness. The hooks stay installed; every call still
   // announces the paused state on stderr so it is never silent.
@@ -643,7 +657,7 @@ async function gate(args) {
   };
   let call;
   try {
-    try { call = JSON.parse(readStdin() || '{}'); } catch (err) { return deny('gate-error', `TR-PREFLIGHT gate could not read its input: ${err.message}`); }
+    try { call = JSON.parse(rawInput); } catch (err) { return deny('gate-error', `TR-PREFLIGHT gate could not read its input: ${err.message}`); }
     if (!call || typeof call !== 'object' || Array.isArray(call)) return deny('gate-error', 'TR-PREFLIGHT gate input must be a JSON object.');
     const harness = flag(args, '--harness');
     if (harness) {
@@ -1119,7 +1133,6 @@ function judge(call, { payload, harness, readablePaths, session = null, subagent
       arrivedAt = brain;
       return { brain, told: Boolean(lastArrivalMs(brain, session)), use: `cd ${brain} && total-recall context "<task>" --action read,edit,test` };
     },
-    // Delegated work answers to whoever started it, so it is never stopped here either.
     skillRules: (names) => {
       if (!session || delegated) return null;
       const index = readSkillRuleIndex(root);
@@ -1150,44 +1163,66 @@ function judge(call, { payload, harness, readablePaths, session = null, subagent
     },
     projectManagerRequired: ({ tool, command, path: targetPath }) => {
       if (delegated || !session || !canKeepStamps()) return null;
-      // The docs-first rule gates edits, not reads or shell inspection: a read stays open,
-      // and the write/edit tool is what waits until the session has read the project docs.
       if (tool !== 'write') return null;
-      // A new session that is covered by a delegated window (a subagent the harness started)
-      // answers to whoever started it, like the receipt checks, so it is not held here either.
       if (!lastSessionAck(session) && lastDelegatedMs(root) > 0) return null;
-      const targets = skillWritePaths({ ...call, tool, path: targetPath }, payload);
+      const rawTargets = skillWritePaths({ ...call, tool, path: targetPath }, payload);
+      const targets = rawTargets.length ? rawTargets : (targetPath ? [path.resolve(call.cwd || process.cwd(), targetPath)] : []);
+      for (const file of targets) {
+        if (!isProjectDocPath(file)) continue;
+        const owner = projectOwner(file, anchor);
+        if (owner && isVaultProjectedProjectDocs(owner)) {
+          return {
+            reason: `TR-PREFLIGHT gate: ${file} is an SSSS vault-projected Project Manager document (ignored by Git). Update it through SSSS CAS instead of direct file edits: \`present project-manager doc --checkout ${owner} --kind <AUDIT|PRD|ARCHITECTURE|DEVELOPMENT_PLAN|PROJECT_TRACKER> --section "<Heading>" --body="..."\` (or \`present project-manager log --checkout ${owner} --action "..." --outcome "..." --verification "..."\`).`,
+            fix: `present project-manager doc --checkout ${owner} --sections`,
+          };
+        }
+      }
       const owners = targets.length ? targets.map(file => projectOwner(file, anchor)) : [anchor];
       const missing = owners.find(owner => owner && !sessionReadProjectDocs(owner, session));
-      if (!missing) return null;
-      return {
-        reason: `TR-PREFLIGHT gate: this session has not read the project documents for ${missing} yet. Read the owning project's docs before editing: docs/projects/<state>/<PROJECT>/ AUDIT, PRD, ARCHITECTURE, DEVELOPMENT_PLAN and PROJECT_TRACKER (or run \`total-recall project-manager plan --repo ${missing} --json\` and read the documents it names).`,
-        fix: `total-recall project-manager plan --repo ${missing} --json`,
-      };
+      if (missing) {
+        return {
+          reason: `TR-PREFLIGHT gate: this session has not read the project documents for ${missing} yet. Run \`present project-manager context --checkout ${missing}\` (or read docs/projects/<state>/<PROJECT>/ AUDIT, PRD, ARCHITECTURE, DEVELOPMENT_PLAN and PROJECT_TRACKER).`,
+          fix: `present project-manager context --checkout ${missing}`,
+        };
+      }
+      const missingPm = owners.find(owner => owner && hasTrackedProjectSuite(owner) && !sessionUsedProjectManager(owner, session) && ownerRuns('project-manager', 'total-recall project-manager --help', owner));
+      if (missingPm) {
+        return {
+          reason: `TR-PREFLIGHT gate: use Project Manager before editing code in ${missingPm}. Run \`present project-manager context --checkout ${missingPm}\` (or \`status\`, \`doc\`, \`session\`, \`claim\`) first.`,
+          fix: `present project-manager context --checkout ${missingPm}`,
+        };
+      }
+      return null;
     },
   });
   // Caller identity is admission, not optional bookkeeping. An allowed
   // shell call must not claim a previous session's note if the new write fails.
   try {
     if (decision.decision === 'allow' && call.tool === 'shell') {
-      const ackCommand = session && isAckCommand(call.command);
-      // A subagent shares its parent's session id and has not seen the parent's capsule.
-      const verb = session && !subagent ? (isCheckCommand(call.command) ? 'check' : capsuleVerb(call.command)) : null;
-      if (ackCommand || verb) {
-        const ackRoot = findRoot(ackDirectory(call.command, call.cwd || process.cwd()));
-        const codexCall = ackCommand && codexNative
-          ? beginCodexAcknowledgment(session, nativeToolUseId, { continuation: isAckContinuation(call.command) })
-          : null;
-        const now = Date.now();
-        const agyNative = Boolean(harness === 'agy' && session && !delegated);
-        if (ackCommand && !codexNative && !delegated && verb === 'ack') markSessionAckPending(ackRoot, session, { now });
-        if (verb) {
-          const callerArgs = callerArguments(call.command, verb);
-          // The CLI cannot see the shell's `cd`; record the root the command actually runs in so the
-          // acknowledgement resolves the same repository the gate recorded the caller under.
-          recordPendingRoot(ackRoot, verb, callerArgs, { now });
-          if (noteCaller(ackRoot, session, verb, callerArgs, { codexCall, codexNative, agyNative, now }) !== true) {
-            return {decision:'deny',rule:'caller-admission',reason:'Could not record this session’s caller identity. Retry the command after the caller store is available.',fix:'Retry the same command'};
+      const segments = splitSequentialSegments(call.command) || [call.command];
+      let runningCwd = call.cwd || process.cwd();
+      for (const seg of segments) {
+        const cdOnly = /^cd[ \t]+(?:"([^"]*)"|'([^']*)'|([^\s;&|`<>$()]+))$/.exec(String(seg || '').trim());
+        if (cdOnly) {
+          runningCwd = path.resolve(runningCwd, (cdOnly[1] || cdOnly[2] || cdOnly[3]).replace(/^~(?=$|\/)/, os.homedir()));
+          continue;
+        }
+        const ackCommand = session && isAckCommand(seg);
+        const verb = session && !subagent ? (isCheckCommand(seg) ? 'check' : capsuleVerb(seg)) : null;
+        if (ackCommand || verb) {
+          const ackRoot = findRoot(ackDirectory(seg, runningCwd));
+          const codexCall = ackCommand && codexNative
+            ? beginCodexAcknowledgment(session, nativeToolUseId, { continuation: isAckContinuation(seg) })
+            : null;
+          const now = Date.now();
+          const agyNative = Boolean(harness === 'agy' && session && !delegated);
+          if (ackCommand && !codexNative && !delegated && verb === 'ack') markSessionAckPending(ackRoot, session, { now });
+          if (verb) {
+            const callerArgs = callerArguments(seg, verb);
+            recordPendingRoot(ackRoot, verb, callerArgs, { now });
+            if (noteCaller(ackRoot, session, verb, callerArgs, { codexCall, codexNative, agyNative, now }) !== true) {
+              return {decision:'deny',rule:'caller-admission',reason:'Could not record this session’s caller identity. Retry the command after the caller store is available.',fix:'Retry the same command'};
+            }
           }
         }
       }
@@ -1198,12 +1233,17 @@ function judge(call, { payload, harness, readablePaths, session = null, subagent
   // Optional bookkeeping does not decide admission.
   try {
     if (arrivedAt && decision.warned?.includes('arrival')) markArrival(arrivedAt, session);
-    // A Project Manager command for this repository satisfies the "use Project Manager before
-    // any task" rule for this session, whatever root the command itself resolved.
-    if (decision.decision === 'allow' && session && !delegated && typeof call.command === 'string' &&
+    // A Project Manager command for this repository satisfies both PM-first and docs-first for
+    // this session, including `--checkout <dir>` calls made from another folder.
+    if (decision.decision === 'allow' && session && typeof call.command === 'string' &&
         /\b(?:total-recall|present|prsnt)\b[^\n]*\bproject-manager\b/.test(call.command)) {
-      const pmRoot = findRoot(ackDirectory(call.command, call.cwd || process.cwd()));
+      const baseCwd = ackDirectory(call.command, call.cwd || process.cwd());
+      const checkoutMatch = /--checkout(?:=|\s+)(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/.exec(call.command);
+      const rawCheckout = checkoutMatch ? (checkoutMatch[1] || checkoutMatch[2] || checkoutMatch[3]) : null;
+      const pmDir = rawCheckout ? path.resolve(baseCwd, rawCheckout.replace(/^~(?=$|\/)/, os.homedir())) : baseCwd;
+      const pmRoot = findRoot(pmDir);
       touchProjectManager(pmRoot, session);
+      touchProjectDocs(pmRoot, session);
     }
     // Reading a skill's file is how it loads. Its rules are owed from the next call on.
     const loaded = session && !delegated && decision.decision === 'allow' ? (loadedSkill || (call.tool === 'read' ? skillOfPath(call.path) : null)) : null;
@@ -1370,6 +1410,30 @@ function sessionStart(args = []) {
   process.exitCode = 0;
 }
 
+function hasTrackedProjectSuite(owner) {
+  if (!owner) return false;
+  try {
+    if (fs.existsSync(path.join(owner, 'docs', 'projects', 'in-progress'))) return true;
+    const brain = projectBrainDir(owner);
+    if (brain && fs.existsSync(path.join(brain, 'project-docs', 'in-progress'))) return true;
+  } catch { /* unreadable */ }
+  return false;
+}
+
+function isVaultProjectedProjectDocs(owner) {
+  if (!owner) return false;
+  try {
+    if (!fs.existsSync(path.join(owner, 'docs', 'projects', 'in-progress'))) return false;
+    if (fs.existsSync(path.join(owner, 'docs', 'projects', '.git'))) return true;
+    const gi = path.join(owner, '.gitignore');
+    if (fs.existsSync(gi)) {
+      const text = fs.readFileSync(gi, 'utf8');
+      if (/(?:^|\r?\n)\s*\/?docs\/projects\/?(?:\s|$)/m.test(text)) return true;
+    }
+  } catch { /* unreadable */ }
+  return false;
+}
+
 // Resolve new paths through their nearest existing ancestor, including symlinks.
 function projectOwner(file, anchor) {
   let dir = file;
@@ -1488,10 +1552,66 @@ async function mode(args) {
   for (const row of report.harnesses) console.log(`  ${row.harness}: ${row.effective}, warning delivery ${row.delivery}${row.via ? ` (${row.via})` : ''}`);
 }
 
+async function stageLocalCore(args = []) {
+  const root = findRoot();
+  const pkgFile = path.join(root, 'package.json');
+  let pkg;
+  try { pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8')); } catch { pkg = null; }
+  if (!pkg || !['total-recall-brain', 'present-brain', '@gregiteen/present'].includes(pkg.name)) {
+    console.error(`✖ preflight stage-local must run inside the Present Core repository (found: ${pkg?.name || 'none'} at ${root}).`);
+    process.exitCode = 1;
+    return;
+  }
+  const cliEntry = path.join(root, 'bin', 'total-recall.mjs');
+  if (!args.includes('--skip-fast-gates')) {
+    console.log('→ Running Present Core fast quality gates before staging...');
+    const gateRes = spawnSync(process.execPath, [cliEntry, 'code-quality', 'run', '--tier', 'fast'], { cwd: root, stdio: 'inherit' });
+    if (gateRes.status !== 0) {
+      console.error('✖ Fast quality gates failed; refusing to stage broken Core snapshot.');
+      process.exitCode = 1;
+      return;
+    }
+  }
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'present-stage-local-'));
+  try {
+    const packRes = spawnSync('npm', ['pack', '--ignore-scripts', '--pack-destination', tmpDir], { cwd: root, encoding: 'utf8' });
+    if (packRes.status !== 0) {
+      console.error(`✖ npm pack failed: ${packRes.stderr || packRes.stdout}`);
+      process.exitCode = 1;
+      return;
+    }
+    const tarballName = String(packRes.stdout || '').trim().split(/\r?\n/).pop();
+    const tarballPath = path.join(tmpDir, tarballName);
+    console.log(`→ Installing immutable local snapshot ${tarballName} with native bindings...`);
+    const instRes = spawnSync('npm', ['install', '-g', '--allow-scripts=bcrypt,better-sqlite3', tarballPath], { cwd: root, stdio: 'inherit' });
+    if (instRes.status !== 0) {
+      console.error('✖ Global local snapshot install failed.');
+      process.exitCode = 1;
+      return;
+    }
+    const globalTarget = '/opt/homebrew/lib/node_modules/total-recall-brain/bin/total-recall.mjs';
+    const localBin = path.join(os.homedir(), '.local', 'bin', 'present');
+    if (fs.existsSync(globalTarget) && fs.existsSync(path.dirname(localBin))) {
+      try {
+        const st = fs.lstatSync(localBin);
+        if (st.isSymbolicLink()) {
+          fs.unlinkSync(localBin);
+          fs.symlinkSync(globalTarget, localBin);
+        }
+      } catch { /* ~/.local/bin/present absent; /opt/homebrew/bin/present is primary */ }
+    }
+    console.log(`✔ Staged local Present Core v${pkg.version} (${tarballName}) cleanly.`);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
 /**
  * Operator switch for the preflight system while it is being fixed:
- * `preflight disable [--reason "..."]` pauses enforcement in every harness (the hooks
- * stay installed), `preflight enable` resumes, `preflight status` reports the state.
+ * - `request-disable --reason "..."`: sends a 6-digit approval code to operator notifications
+ * - `disable --reason "..." [--code <6-digit>] [--ttl-minutes 15]`: pauses enforcement with auto-expiry TTL + alert
+ * - `enable`: resumes enforcement + alert
+ * - `status`: reports current state
  */
 async function switchControl(args) {
   const { readPreflightSwitch, setPreflightSwitch } = await import('../core/preflight-switch.mjs');
@@ -1501,18 +1621,80 @@ async function switchControl(args) {
     console.log(JSON.stringify({ enabled: !state.disabled, ...(state.disabled ? state : {}) }, null, 2));
     return;
   }
+  if (action === 'request-disable') {
+    const reason = (flag(args, '--reason') || '').trim();
+    if (reason.length < 6) {
+      console.error('✖ preflight request-disable requires --reason "<why preflight itself is broken>" (at least 6 characters).');
+      process.exitCode = 1;
+      return;
+    }
+    const harness = process.env.ANTIGRAVITY_AGENT ? 'agy' : (process.env.CLAUDECODE ? 'claude' : (process.env.CODEX_SANDBOX ? 'codex' : 'agent'));
+    const { code, expiresAt } = createPreflightDisableRequest({ reason, harness, cwd: process.cwd() });
+    notifyPreflightSwitchEvent({
+      title: '⚠️ Preflight Disable Requested',
+      message: `[${harness} · ${path.basename(process.cwd())}] "${reason}" — Approval Code: ${code} (valid 10m until ${expiresAt})`,
+      severity: 'critical',
+    });
+    console.log(`✔ Sent 6-digit approval code to operator notifications for reason: "${reason}" (expires ${expiresAt}). Ask the operator for the code, then run: present preflight disable --reason ${JSON.stringify(reason)} --code <6-digit>`);
+    return;
+  }
   if (action === 'disable') {
     const reason = flag(args, '--reason') || null;
-    const state = setPreflightSwitch(true, { reason });
-    console.log(`Preflight gate disabled for every harness${state.reason ? ` (${state.reason})` : ''}. The hooks stay installed; re-enable with: total-recall preflight enable`);
+    const code = flag(args, '--code') || null;
+    const rawTtlMin = flag(args, '--ttl-minutes');
+    const isAgentEnv = !process.env.VITEST && !process.env.VITEST_WORKER_ID && !process.env._TR_TEST_AGENT_DIR
+      && Boolean(process.env.ANTIGRAVITY_AGENT || process.env.CLAUDECODE || process.env.CODEX_SANDBOX || process.env.CODEX_CI || process.env.TR_META_HARNESS_RUN || process.env.HERMES_SESSION_ID || process.env.DSH_SESSION_ID);
+    if (isAgentEnv && !code) {
+      console.error('✖ Operator approval code required when disabling preflight from an agent. Run `present preflight request-disable --reason "<why>"` first, ask the operator for the 6-digit code sent to their notifications, and pass `--code <6-digit>`.');
+      process.exitCode = 1;
+      return;
+    }
+    let effectiveReason = reason;
+    if (code) {
+      const checkCode = consumePreflightDisableCode(code);
+      if (!checkCode.ok) {
+        console.error(`✖ ${checkCode.error}`);
+        process.exitCode = 1;
+        return;
+      }
+      effectiveReason = effectiveReason || checkCode.reason;
+    }
+    let ttlMs = DEFAULT_DISABLE_TTL_MS;
+    if (rawTtlMin !== null && rawTtlMin !== undefined) {
+      const parsedMin = Number(rawTtlMin);
+      if (!Number.isFinite(parsedMin) || parsedMin <= 0) {
+        console.error('✖ --ttl-minutes must be a positive number.');
+        process.exitCode = 1;
+        return;
+      }
+      ttlMs = Math.round(parsedMin * 60 * 1000);
+    }
+    if (code || isAgentEnv) ttlMs = Math.min(ttlMs, MAX_AGENT_DISABLE_TTL_MS);
+    const state = setPreflightSwitch(true, {
+      reason: effectiveReason,
+      ttlMs,
+      approvedBy: code ? 'operator-code' : 'operator-direct',
+    });
+    const ttlMinutes = Math.round(ttlMs / 60000);
+    notifyPreflightSwitchEvent({
+      title: `⚠️ Present Preflight DISABLED (${ttlMinutes}m TTL)`,
+      message: `Reason: ${state.reason || 'unspecified'} · Auto-resumes at ${state.expiresAt}`,
+      severity: 'critical',
+    });
+    console.log(`Preflight gate disabled for every harness${state.reason ? ` (${state.reason})` : ''} (auto-resumes at ${state.expiresAt}). The hooks stay installed; re-enable early with: total-recall preflight enable`);
     return;
   }
   if (action === 'enable') {
     setPreflightSwitch(false);
+    notifyPreflightSwitchEvent({
+      title: '✅ Present Preflight RE-ENABLED',
+      message: `Enforcement resumed in ${path.basename(process.cwd())}`,
+      severity: 'info',
+    });
     console.log('Preflight gate enabled for every harness.');
     return;
   }
-  console.error('Usage: total-recall preflight disable [--reason "..."] | enable | status');
+  console.error('Usage: total-recall preflight request-disable --reason "..." | disable --reason "..." [--code <6-digit>] [--ttl-minutes 15] | enable | status');
   process.exitCode = 1;
 }
 
@@ -1528,7 +1710,8 @@ export default async function preflight(args = []) {
   if (first === 'codex-ack-post') return codexAckPost();
   if (first === 'install') return install(args.slice(1));
   if (first === 'mode') return mode(args.slice(1));
-  if (first === 'disable' || first === 'enable' || first === 'status') return switchControl([first, ...args.slice(1)]);
+  if (first === 'stage-local') return stageLocalCore(args.slice(1));
+  if (first === 'request-disable' || first === 'disable' || first === 'enable' || first === 'status') return switchControl([first, ...args.slice(1)]);
   if (first === 'coverage') return coverage(args.slice(1));
   if (first === 'verify') return verify(args.slice(1));
   if (first === 'report') return report(args.slice(1));

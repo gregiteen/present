@@ -322,6 +322,7 @@ export async function compileContext({
         + `Docs: ${project.docsFolder}\n`
         + (docLines.length ? `${docLines.join('\n')}\n` : '')
         + (project.tasks?.next ? `Next: ${project.tasks.next}\n` : '')
+        + `PM: \`present project-manager context --checkout .\` · Update docs: \`present project-manager doc --checkout . --kind <KIND> --section "<H2>" --body="..."\` · Log & tick: \`present project-manager log --checkout . --action "..." --outcome "..." --verification "..."\`\n`
         + `Read a document only when you need more than its one-line summary; update the summary when you rewrite the document.`,
     });
     projectBrief = supporting.at(-1).text;

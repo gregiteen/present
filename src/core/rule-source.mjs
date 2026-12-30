@@ -91,7 +91,10 @@ export function currentRuleSet(root, { now = Date.now(), actions = [], skills = 
     // full skill-routed set (the old behaviour). Delivery and verification must see one set.
     const actionSet = new Set(normalizedActions);
     const autoRouted = new Set(routedSkills);
-    if (actionSet.has('edit') || actionSet.has('test') || actionSet.has('publish')) autoRouted.add('git');
+    if (actionSet.has('read') || actionSet.has('edit') || actionSet.has('test') || actionSet.has('publish')) {
+      autoRouted.add('git');
+      autoRouted.add('openwiki');
+    }
     if (actionSet.has('test') || actionSet.has('build') || actionSet.has('publish')) autoRouted.add('code-quality');
     const held = normalizedActions.length
       ? selectSkillRules(curated, [...skills, ...autoRouted], options)
