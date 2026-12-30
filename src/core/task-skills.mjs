@@ -64,11 +64,13 @@ function ownerPlugin(projectRoot, discover = discoverPlugins) {
           if (!fs.existsSync(mf)) continue;
           const manifest = JSON.parse(fs.readFileSync(mf, 'utf8'));
           if (manifest?.id === 'skill-manager') {
+            const pluginsDir = path.resolve(base);
             return {
               id: 'skill-manager',
               dir: fs.realpathSync(dir),
-              brainDir: path.dirname(path.resolve(base)),
-              scope: path.resolve(base) === globalPluginsBase ? 'global' : 'project',
+              pluginsDir,
+              brainDir: path.dirname(pluginsDir),
+              scope: pluginsDir === globalPluginsBase ? 'global' : 'project',
               manifest,
               valid: true,
             };
