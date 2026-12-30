@@ -34,6 +34,9 @@ export function rankLocalNeighbours(query, documents, { terms = words, text } = 
 export function stemOf(word) {
   let stem = String(word);
   if (stem.length < 5) return stem;
+  if (stem.length >= 8 && /(?:at|ct)ions?$/u.test(stem)) {
+    return stem.replace(/ions?$/u, '');
+  }
   for (const suffix of ['ing', 'ed', 'es', 's']) {
     if (!stem.endsWith(suffix) || stem.length - suffix.length < 4) continue;
     if (suffix === 's' && /(?:ss|us|is)$/u.test(stem)) break;
@@ -122,9 +125,11 @@ function readIndex(file) {
   return value;
 }
 
+const STOP_TERMS = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'when', 'what', 'where', 'which', 'how', 'why', 'are', 'was', 'were', 'have', 'has', 'had', 'not', 'but', 'all', 'any', 'can', 'use', 'using']);
+
 /** Local retrieval never imports the whole-vault cache or a provider. */
 export function fastSearch(query, { derivedDir, vaultDir, top_k = 5, category = null,
-  tags = null, modality = null, importance = null, priority = null, fullText = false, stem = false, rankResults = null } = {}) {
+  tags = null, modality = null, importance = null, priority = null, fullText = false, stem = false, partialFallback = false, rankResults = null } = {}) {
   const started = performance.now();
   const stats = { mode: fullText ? 'local-full-text' : 'local-metadata', index: 'missing',
     freshness: 'index-snapshot; selected documents verified against canonical Markdown', hydrated_documents: 0, stale_documents: 0 };
@@ -147,14 +152,46 @@ export function fastSearch(query, { derivedDir, vaultDir, top_k = 5, category = 
   stats.index_ms = performance.now() - started;
   const terms = words(q);
   const bodyCandidates = new Set(), stemCandidates = new Set();
+  const partialScores = new Map();
   if (fullText && postings && terms.length) {
     const exact = term => (Object.hasOwn(postings, term) && Array.isArray(postings[term]) ? postings[term] : []);
     const lists = terms.map(term => new Set(exact(term)));
     for (const id of lists[0]) if (lists.every(list => list.has(id))) bodyCandidates.add(id);
+    let wide = null;
     if (stem) {
       const family = stemFamilies(postings);
-      const wide = terms.map(term => new Set((family.get(stemOf(term)) || []).flatMap(exact)));
+      wide = terms.map(term => new Set((family.get(stemOf(term)) || []).flatMap(exact)));
       for (const id of wide[0]) if (!bodyCandidates.has(id) && wide.every(list => list.has(id))) stemCandidates.add(id);
+    }
+    if (partialFallback && terms.length >= 2 && (bodyCandidates.size + stemCandidates.size) < Math.max(1, Math.min(20, top_k))) {
+      const contentTerms = terms.filter(t => t.length >= 3 && !STOP_TERMS.has(t));
+      const activeTerms = contentTerms.length ? contentTerms : terms;
+      const activeSets = activeTerms.map(term => {
+        const idx = terms.indexOf(term);
+        return (wide && idx >= 0 ? wide[idx] : lists[idx]) || new Set(exact(term));
+      });
+      const totalDocs = Math.max(1, documents.length);
+      const idfWeights = activeSets.map(set => Math.log(1 + totalDocs / Math.max(1, set.size)));
+      const maxIdf = idfWeights.reduce((a, b) => a + b, 0) || 1;
+      const hitsByDoc = new Map();
+      activeSets.forEach((set, tIdx) => {
+        for (const id of set) {
+          if (bodyCandidates.has(id) || stemCandidates.has(id)) continue;
+          const entry = hitsByDoc.get(id) || { matched: 0, idfSum: 0 };
+          entry.matched += 1;
+          entry.idfSum += idfWeights[tIdx];
+          hitsByDoc.set(id, entry);
+        }
+      });
+      const hasMultiHit = [...hitsByDoc.values()].some(e => e.matched >= 2);
+      const minMatched = hasMultiHit && activeTerms.length >= 3 ? 2 : 1;
+      for (const [id, entry] of hitsByDoc.entries()) {
+        if (entry.matched < minMatched) continue;
+        const ratio = entry.idfSum / maxIdf;
+        if (ratio >= 0.25 || entry.matched >= 2) {
+          partialScores.set(id, Number((0.25 + 0.27 * Math.min(1, ratio)).toFixed(3)));
+        }
+      }
     }
   }
   const candidates = [];
@@ -164,16 +201,23 @@ export function fastSearch(query, { derivedDir, vaultDir, top_k = 5, category = 
     if (importance && (node.importance || 3) < Number(importance)) return;
     if (tags?.length && !tags.some(tag => node.tags?.includes(tag))) return;
     const slug = String(node.slug || '').toLowerCase(), title = String(node.title || '').toLowerCase();
-    const score = slug === q || title === q ? 1 : slug.includes(q) || title.includes(q) ? .8 :
-      node.tags?.some(tag => String(tag).toLowerCase().includes(q)) ? .7 : bodyCandidates.has(id) ? .6 : stemCandidates.has(id) ? .55 : 0;
-    if (score) candidates.push({ ...node, score, type: 'vault' });
+    const partialScore = partialScores.get(id) || 0;
+    const rawScore = slug === q || title === q ? 1 : slug.includes(q) || title.includes(q) ? .8 :
+      node.tags?.some(tag => String(tag).toLowerCase().includes(q)) ? .7 : bodyCandidates.has(id) ? .6 : stemCandidates.has(id) ? .55 : partialScore;
+    const isBulkRepoSync = rawScore < 1 && Array.isArray(node.tags) && node.tags.includes('repo-sync');
+    const score = isBulkRepoSync ? Number((rawScore * 0.72).toFixed(3)) : rawScore;
+    if (score) candidates.push({ ...node, score, _partial: partialScore > 0 && rawScore === partialScore, type: 'vault' });
   });
   candidates.sort((a, b) => b.score - a.score);
   stats.match_ms = performance.now() - started - stats.index_ms;
   const hydration = performance.now();
   for (const candidate of rankResults ? rankResults(candidates) : candidates) {
     if (results.length >= Math.max(1, Math.min(20, top_k))) break;
-    if (!vaultDir) { results.push(candidate); continue; }
+    if (!vaultDir) {
+      const { _partial: ignoredPartial, ...cleanNoVault } = candidate;
+      results.push(cleanNoVault);
+      continue;
+    }
     const relative = candidate.relative || (isSafeVaultName(candidate.category) && isSafeVaultName(candidate.slug) ? `${candidate.category}/${candidate.slug}.md` : null);
     const file = containedFile(vaultDir, relative);
     if (!file) { stats.stale_documents++; continue; }
@@ -187,11 +231,16 @@ export function fastSearch(query, { derivedDir, vaultDir, top_k = 5, category = 
         const current = `${data.slug} ${data.title || ''} ${(data.tags || []).join(' ')} ${fullText ? content : ''}`;
         const present = words(current);
         const stems = stem ? new Set(present.map(stemOf)) : null;
-        if (!terms.every(term => present.includes(term) || stems?.has(stemOf(term)))) continue;
+        const termHit = term => present.includes(term) || stems?.has(stemOf(term));
+        if (candidate._partial) {
+          if (!terms.some(termHit)) continue;
+        } else if (!terms.every(termHit)) {
+          continue;
+        }
       }
       if (category && data.category !== category || modality && data.modality !== modality || priority && data.priority !== priority ||
         importance && (data.importance || 3) < Number(importance) || tags?.length && !tags.some(tag => data.tags?.includes(tag))) continue;
-      const { relative: ignoredPath, digest: ignoredDigest, stamp: ignoredStamp, terms: ignoredTerms, ...publicCandidate } = candidate;
+      const { relative: ignoredPath, digest: ignoredDigest, stamp: ignoredStamp, terms: ignoredTerms, _partial: ignoredPartial, ...publicCandidate } = candidate;
       results.push({ ...publicCandidate, ...data, body: content.trim(), score: candidate.score, type: 'vault' });
       stats.hydrated_documents++;
     } catch { stats.stale_documents++; }

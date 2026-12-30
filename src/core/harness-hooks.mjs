@@ -183,9 +183,29 @@ export function composeGateAdapters(baseAdapters, providers = []) {
  * `gateAdapter`s take precedence over built-in fallbacks.
  * `init` and `update` call this so no machine needs a manual step.
  */
-export async function loadGateAdapters(projectRoot = process.cwd(), { pluginDirs, env = process.env, bustCache = false } = {}) {
-  const { loadPluginModule } = await import('./plugin-runtime.mjs');
+export async function loadGateAdapters(projectRoot = process.cwd(), { pluginDirs, env = process.env, bustCache = false, onlyHarness = null } = {}) {
   const failures = [];
+  let gateProviders = [];
+  let providers = [];
+  try {
+    const loaded = await loadHarnessProviders({ pluginDirs, env, bustCache, onlyHarness });
+    providers = loaded.providers;
+    for (const err of loaded.errors) failures.push(`${err.pluginId}: ${err.error}`);
+    gateProviders = providers.filter((p) => p.gateAdapter);
+  } catch (err) {
+    failures.push(`harness-providers: ${err.message}`);
+  }
+
+  // Fast path for single-harness gate calls (`preflight gate --harness <id>`): if the dedicated
+  // harness plugin already supplied the requested gateAdapter, skip loading meta-harness entirely.
+  if (onlyHarness && gateProviders.length > 0) {
+    const composedOnly = composeGateAdapters(null, gateProviders);
+    if (composedOnly.get(onlyHarness)) {
+      return { adapters: composedOnly, providers, failures };
+    }
+  }
+
+  const { loadPluginModule } = await import('./plugin-runtime.mjs');
   let baseAdapters = null;
   // `cli-agents` is the Metaharness plugin's CLI alias, never a plugin id (plugin.json:95).
   // Listing it as a second owner could only ever add "Required plugin cli-agents is missing
@@ -195,17 +215,6 @@ export async function loadGateAdapters(projectRoot = process.cwd(), { pluginDirs
       const adapters = await loadPluginModule(owner, 'gate-adapters', { requireValid: false, projectRoot });
       if (adapters) { baseAdapters = adapters; break; }
     } catch (err) { failures.push(`${owner}: ${err.message}`); }
-  }
-
-  let gateProviders = [];
-  let providers = [];
-  try {
-    const loaded = await loadHarnessProviders({ pluginDirs, env, bustCache });
-    providers = loaded.providers;
-    for (const err of loaded.errors) failures.push(`${err.pluginId}: ${err.error}`);
-    gateProviders = providers.filter((p) => p.gateAdapter);
-  } catch (err) {
-    failures.push(`harness-providers: ${err.message}`);
   }
 
   if (gateProviders.length === 0) {

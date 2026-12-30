@@ -401,6 +401,9 @@ export async function compileContext({
   }
   if (includeInstructionDelivery) {
     const sourceHashes = new Map(rules.map(node => [`${node._layer || 'project'}:${node.slug}`, conciseSourceHash(node)]));
+    const supportingBlocks = String(result.sections.supporting || '').split('\n\n---\n\n').map(s => s.trim()).filter(Boolean);
+    const hashSupportingBlock = block => crypto.createHash('sha256').update(block).digest('hex').slice(0, 24);
+    const supportingHashes = supportingBlocks.map(hashSupportingBlock);
     result.instructionDelivery = {
       scope: JSON.stringify([path.resolve(projectRoot), globalScope]),
       instructions: result.sections.required.filter(({ text }) => text.trim()).map(({ id, text }) => ({
@@ -409,24 +412,86 @@ export async function compileContext({
         revision: crypto.createHash('sha256').update(JSON.stringify([id, text.trim(), sourceHashes.get(id)])).digest('hex'),
       })),
       supporting: result.sections.supporting,
+      supportingHashes,
       projectBriefDelivered: Boolean(projectBrief && result.sections.supporting.includes(projectBrief)),
     };
     if (resolvedProfile.profile === 'delta') {
-      const planned = planInstructionDelivery(result.instructionDelivery, {
-        session: deliverySession,
-        generation: deliveryGeneration,
-        retained: retainedDelivery || null,
-      });
-      const retainedCount = retainedDelivery && Array.isArray(retainedDelivery.instructions) && (planned.mode === 'reuse' || planned.mode === 'append')
-        ? retainedDelivery.instructions.length
-        : 0;
+      let planned;
+      let retainedCount = 0;
+      let deltaCount = 0;
+      if (retainedDelivery?.orderIndependent && Array.isArray(retainedDelivery.instructions)) {
+        const currentInstructions = result.instructionDelivery.instructions;
+        const revisions = currentInstructions.map(({ id, revision }) => ({ id, revision }));
+        const unique = new Set(revisions.map(({ id }) => id));
+        const priorById = new Map(retainedDelivery.instructions.filter(Boolean).map(p => [p.id, p.revision]));
+        const hasConflict = currentInstructions.some(cur => priorById.has(cur.id) && priorById.get(cur.id) !== cur.revision);
+        const sessionMatches = !retainedDelivery.session || deliverySession === retainedDelivery.session;
+        const genMatches = !retainedDelivery.generation || deliveryGeneration === retainedDelivery.generation;
+        const retainedValid = Boolean(deliverySession && deliveryGeneration && unique.size === revisions.length)
+          && sessionMatches
+          && genMatches
+          && result.instructionDelivery.scope === retainedDelivery.scope
+          && !hasConflict;
+        if (!retainedValid) {
+          const receipt = deliverySession && deliveryGeneration && unique.size === revisions.length
+            ? { session: deliverySession, generation: deliveryGeneration, scope: result.instructionDelivery.scope, instructions: revisions, supportingHashes, orderIndependent: true }
+            : null;
+          planned = {
+            mode: 'replace',
+            text: currentInstructions.map(e => e.text).join('\n\n---\n\n'),
+            supporting: result.instructionDelivery.supporting,
+            receipt,
+            projectBriefDelivered: result.instructionDelivery.projectBriefDelivered === true,
+          };
+          retainedCount = 0;
+          deltaCount = currentInstructions.length;
+        } else {
+          const additions = currentInstructions.filter(item => !priorById.has(item.id));
+          const mergedRevisions = [
+            ...retainedDelivery.instructions.filter(Boolean).map(({ id, revision }) => ({ id, revision })),
+            ...additions.map(({ id, revision }) => ({ id, revision })),
+          ];
+          const priorSupporting = new Set(Array.isArray(retainedDelivery.supportingHashes) ? retainedDelivery.supportingHashes : []);
+          const unseenSupportingBlocks = priorSupporting.size > 0
+            ? supportingBlocks.filter(block => block.startsWith('### Recommended task commands') || !priorSupporting.has(hashSupportingBlock(block)))
+            : supportingBlocks;
+          const mergedSupportingHashes = [...new Set([...priorSupporting, ...supportingHashes])];
+          const receipt = {
+            session: deliverySession,
+            generation: deliveryGeneration,
+            scope: result.instructionDelivery.scope,
+            instructions: mergedRevisions,
+            supportingHashes: mergedSupportingHashes,
+            orderIndependent: true,
+          };
+          planned = {
+            mode: additions.length ? 'append' : 'reuse',
+            text: additions.map(e => e.text).join('\n\n---\n\n'),
+            supporting: unseenSupportingBlocks.join('\n\n---\n\n'),
+            receipt,
+            projectBriefDelivered: result.instructionDelivery.projectBriefDelivered === true,
+          };
+          retainedCount = currentInstructions.length - additions.length;
+          deltaCount = additions.length;
+        }
+      } else {
+        planned = planInstructionDelivery(result.instructionDelivery, {
+          session: deliverySession,
+          generation: deliveryGeneration,
+          retained: retainedDelivery || null,
+        });
+        retainedCount = retainedDelivery && Array.isArray(retainedDelivery.instructions) && (planned.mode === 'reuse' || planned.mode === 'append')
+          ? retainedDelivery.instructions.length
+          : 0;
+        deltaCount = Math.max(0, result.instructionDelivery.instructions.length - retainedCount);
+      }
       result.deltaDelivery = {
         mode: planned.mode,
         text: planned.text,
         supporting: planned.supporting,
         receipt: planned.receipt,
         retained_count: retainedCount,
-        delta_count: Math.max(0, result.instructionDelivery.instructions.length - retainedCount),
+        delta_count: deltaCount,
       };
     }
     delete result.sections;

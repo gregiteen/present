@@ -249,7 +249,25 @@ async function main() {
     const { resolveCliBrand } = await import('../src/core/brand-identity.mjs');
     const cli = resolveCliBrand().cliCommand;
     console.error(`Unknown command: ${command}`);
-    console.error(`Run '${cli} --help' for usage.`);
+    try {
+      const { queryCliSemanticIndex } = await import('../src/core/cli-semantic-index.mjs');
+      const suggestions = await queryCliSemanticIndex(args.join(' ').replace(/[-_]+/g, ' '), {
+        limit: 2,
+        minScore: 0.15,
+        actionableOnly: true,
+        semantic: false,
+        queryEmbedding: null,
+      });
+      if (suggestions.length) {
+        console.error('Closest commands:');
+        for (const s of suggestions) {
+          const verb = String(s.verb || '').replace(/^total-recall\b/, cli);
+          const desc = String(s.description || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+          console.error(`  ${verb}${desc ? ` — ${desc}` : ''}`);
+        }
+      }
+    } catch { /* semantic hint lookup never blocks error exit */ }
+    console.error(`Run '${cli} help "${command}"' or '${cli} --help' for usage.`);
     process.exit(1);
   }
 

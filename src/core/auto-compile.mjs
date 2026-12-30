@@ -1,8 +1,24 @@
 import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { resolveAgentDir, resolveBrainDir, resolveSurfaceDir } from '../cli/agent-dir.mjs';
 import { compileSurface } from './surface.mjs';
 import { invalidate } from './vault-cache.mjs';
 import { compileRegisteredProjects } from '../cli/rebuild.mjs';
+
+function triggerBackgroundContextPreload(cwd) {
+  if (process.env.VITEST || process.env.NODE_TEST_CONTEXT || process.env.TR_SKIP_BG_PRELOAD === '1') return;
+  try {
+    const bin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'total-recall.mjs');
+    const child = spawn(process.execPath, [bin, 'context', 'preload', '--json'], {
+      cwd,
+      detached: true,
+      stdio: 'ignore',
+      env: { ...process.env, TR_SKIP_BG_PRELOAD: '1' },
+    });
+    child.unref();
+  } catch { /* advisory background pre-warm never blocks mutations */ }
+}
 
 /**
  * Automatically recompile instruction surfaces and local indexes.
@@ -54,6 +70,9 @@ export async function autoCompileSurfaces({ layer = 'auto', semantic = true, for
 
     if (!silent) {
       console.log('  ✅ Instruction surfaces and local indexes automatically compiled.');
+    }
+    if (compile === compileSurface) {
+      triggerBackgroundContextPreload(resolveSurfaceDir(layer));
     }
     return true;
   } catch (err) {

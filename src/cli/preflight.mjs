@@ -18,6 +18,7 @@ import { readPreflightSwitch } from '../core/preflight-switch.mjs';
 import { ACK_COMMAND, CAPSULE_REFRESH_MS, acknowledge, readReceipt, canKeepStamps, checkAgentReceipt, checkAnyReceipt, commitDeferredReceipt, findRoot, forgetCapsuleDeliveries, lastArrivalMs, lastCapsuleDelivery, lastConsultMs, lastDelegatedMs, lastSessionAck, lastPromptMs, markArrival, markDelegated, markPrompt, markSessionAck, markSessionAckPending, completeSessionAcknowledgment, markSkillLoaded, noteCaller, pendingRoot, readSkillRuleIndex, recordDecision, recordPendingRoot, sessionHasStanding, sessionKey, readDecisions, skillRuleState, takeCaller, voidSessionAck, sessionReadProjectDocs, sessionUsedProjectManager, touchProjectDocs, touchProjectManager } from '../core/preflight-receipt.mjs';
 import { beginCodexAcknowledgment, checkCodexReceipt, confirmCodexAcknowledgment, continueCodexAcknowledgment, planCodexAcknowledgment, readCodexDelivery, stageCodexAcknowledgment, startCodexDelivery } from '../core/codex-preflight-delivery.mjs';
 import { AGY_MAX_CHUNK_BYTES, AGY_MAX_INLINE_BYTES, INLINE_CAP_BYTES, agyEnvSession, clearAgyDelivery, deliverAgyPart, readAgyPending, stageAgyAcknowledgment } from '../core/agy-preflight-delivery.mjs';
+import { stateDir, rootKey, writeBookkeeping } from '../core/preflight-stamps.mjs';
 import { resolveCliBrand } from '../core/brand-identity.mjs';
 
 const USAGE = `Usage: total-recall preflight <command>
@@ -27,7 +28,7 @@ const USAGE = `Usage: total-recall preflight <command>
                                                             Restores missing or stale locked dependencies for edit/test actions
                                                             --dependency-idle-timeout-ms <ms> sets installer silence budget (1..3600000); default 5 min, 30 min for native pnpm workspaces.
   ack --continue                                            Read the next part of a native Codex or Antigravity acknowledgment
-  ack --part <n>                                            Read part <n> of a paged Antigravity acknowledgment in order
+  ack --part <n> [--parallel]                               Read part <n> of a paged Antigravity acknowledgment (in order, or all remaining parts in parallel with --parallel)
   check [--repo <name>] [--json]                            Exit 1 unless a fresh receipt covers this agent, wherever it acknowledged.
                                                             Run by hand, it reports this directory's receipt
   gate [--harness <id>]                                     Hook entry: read a call on stdin, answer allow or deny (exit 2 on deny)
@@ -46,6 +47,52 @@ Aliases: total-recall tr-preflight --ack | --check. A receipt lasts 30 minutes (
 Each session acknowledges for itself where the harness sends a session id, and that goes with it between repositories.
 A new instruction from the user needs a new acknowledgement. Under another project brain, working tools wait for that brain's context.
 With no session id, each directory needs its own receipt. A repository with no skills of its own uses the machine's shared ones.`;
+
+function lockfileDependencyStamp(root) {
+  const parts = [];
+  for (const lf of ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock']) {
+    const p = path.join(root, lf);
+    try {
+      const st = fs.statSync(p);
+      parts.push(`${lf}:${st.ino}:${Math.trunc(st.mtimeMs)}:${st.size}`);
+    } catch { /* absent */ }
+  }
+  if (!parts.length) return null;
+  try {
+    const nm = fs.statSync(path.join(root, 'node_modules'));
+    parts.push(`nm:${nm.ino}:${Math.trunc(nm.mtimeMs)}`);
+  } catch { return null; }
+  return parts.join('|');
+}
+
+async function ensureDependenciesFast(root, options) {
+  const stamp = lockfileDependencyStamp(root);
+  const cacheFile = stamp ? path.join(stateDir(os.homedir()), `depcheck-v1-${rootKey(root)}.json`) : null;
+  if (cacheFile) {
+    try {
+      const cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+      if (cached?.stamp === stamp && cached?.result?.ok === true && (Date.now() - (cached.at || 0)) < 5 * 60 * 1000) {
+        return cached.result;
+      }
+    } catch { /* cache miss */ }
+  }
+  const res = await ensureDependencies(root, options);
+  if (cacheFile && res?.ok === true) {
+    const freshStamp = lockfileDependencyStamp(root);
+    if (freshStamp) {
+      writeBookkeeping(cacheFile, target => {
+        const tmp = `${target}.${process.pid}.tmp`;
+        try {
+          fs.writeFileSync(tmp, JSON.stringify({ at: Date.now(), stamp: freshStamp, result: res }), { mode: 0o600 });
+          fs.renameSync(tmp, target);
+        } finally {
+          fs.rmSync(tmp, { force: true });
+        }
+      });
+    }
+  }
+  return res;
+}
 
 /** An explicit override only. The configured window is read once, by `ack`, and recorded in the receipt. */
 function envMaxAgeMs() {
@@ -155,13 +202,20 @@ function check(args) {
  * missing and builds it (2026-11-29: an agent began adding a prune command while
  * `system-monitor cleanup` already existed). Bounded so a slow embedding provider cannot stall the ack.
  */
-export async function taskCommands(task, { limit = 6, timeoutMs = 4000, query, projectRoot = process.cwd() } = {}) {
+export async function taskCommands(task, { limit = 6, timeoutMs = 4000, query, projectRoot = process.cwd(), lexicalOnly = false } = {}) {
   if (!task || !task.trim()) return [];
   try {
     const search = query || (await import('../core/cli-semantic-index.mjs')).queryCliSemanticIndex;
     let timer;
     const timeout = new Promise(resolve => { timer = setTimeout(() => resolve([]), timeoutMs); });
-    const matches = await Promise.race([search(task, { limit, minScore: 0.25, projectRoot, actionableOnly: true }), timeout]).finally(() => clearTimeout(timer));
+    const searchOpts = {
+      limit,
+      minScore: 0.25,
+      projectRoot,
+      actionableOnly: true,
+      ...(lexicalOnly && !query ? { semantic: false, queryEmbedding: null } : {}),
+    };
+    const matches = await Promise.race([search(task, searchOpts), timeout]).finally(() => clearTimeout(timer));
     return (Array.isArray(matches) ? matches : [])
       .filter(match => match?.callable === true && typeof match.verb === 'string' && match.verb.trim())
       .map(match => ({
@@ -229,10 +283,43 @@ export function openwikiStatusLine(root) {
   }
 }
 
-function formatTaskCommands(commands, root = null) {
+function compactInstalledPluginsLine(pluginsDir = null) {
+  try {
+    const dir = pluginsDir || path.join(globalBrainDirFor(), 'plugins');
+    if (!fs.existsSync(dir)) return [];
+    const ids = [];
+    for (const name of fs.readdirSync(dir).sort()) {
+      if (!name || name.startsWith('.')) continue;
+      const mf = path.join(dir, name, 'plugin.json');
+      if (!fs.existsSync(mf)) continue;
+      try {
+        const parsed = JSON.parse(fs.readFileSync(mf, 'utf8'));
+        ids.push(String(parsed.id || name).trim());
+      } catch {
+        ids.push(name);
+      }
+    }
+    if (!ids.length) return [];
+    return [`  Installed plugins (${ids.length}): ${ids.join(', ')} — run \`present <plugin> --help\` or \`present help "<intent>"\`.`];
+  } catch {
+    return [];
+  }
+}
+
+function formatTaskCommands(commands, root = null, { compactPluginSummary = false, deltaAlreadyDelivered = false } = {}) {
   const lines = [CORE_CLI_REFERENCE];
-  lines.push(...installedPluginCapabilitiesLines());
-  const wikiLine = openwikiStatusLine(root);
+  if (deltaAlreadyDelivered) {
+    const compact = compactInstalledPluginsLine();
+    if (compact.length) {
+      const countMatch = /Installed plugins \((\d+)\)/.exec(compact[0]);
+      lines.push(`  Installed plugins (${countMatch ? countMatch[1] : 'active'}): already delivered in this session — query \`present help "<intent>"\` or \`present <plugin> --help\`.`);
+    }
+  } else if (compactPluginSummary) {
+    lines.push(...compactInstalledPluginsLine());
+  } else {
+    lines.push(...installedPluginCapabilitiesLines());
+  }
+  const wikiLine = deltaAlreadyDelivered ? null : openwikiStatusLine(root);
   if (wikiLine) lines.push(wikiLine);
   if (!commands.length) return lines;
   lines.push('  Commands for this task (CLI index; use these before building or hand-rolling anything):');
@@ -240,8 +327,8 @@ function formatTaskCommands(commands, root = null) {
   return lines;
 }
 
-function printTaskCommands(commands, root = null) {
-  for (const line of formatTaskCommands(commands, root)) console.log(line);
+function printTaskCommands(commands, root = null, options = {}) {
+  for (const line of formatTaskCommands(commands, root, options)) console.log(line);
 }
 
 function formatInlineAckBody({ root, task, result, commands }) {
@@ -253,7 +340,7 @@ function formatInlineAckBody({ root, task, result, commands }) {
   if (result.file) lines.push(`  receipt: ${result.file}`);
   const router = readGateDeclarations().router;
   if (router) lines.push(`  next: ${router.use}`);
-  lines.push(...formatTaskCommands(commands, root));
+  lines.push(...formatTaskCommands(commands, root, { compactPluginSummary: true, deltaAlreadyDelivered: Boolean(result.deltaMode) }));
   lines.push('Your context capsule follows. Read all of it before any other tool call.');
   lines.push(result.capsule || '');
   return lines.join('\n');
@@ -276,7 +363,9 @@ async function ack(args) {
   const actions = flag(args, '--action') || 'read,edit,test';
   const profile = flag(args, '--profile') || null;
   const rulesOnly = args.includes('--rules-only');
-  const progressive = args.includes('--progressive');
+  const parallelPart = args.includes('--parallel');
+  const activeSessionPreview = agyEnvSession();
+  const progressive = args.includes('--progressive') || (!args.includes('--full-capsule') && !rulesOnly && Boolean(activeSessionPreview));
   const timeoutFlag = '--dependency-idle-timeout-ms';
   const timeoutValue = flag(args, timeoutFlag);
   const dependencyTimeout = timeoutValue === undefined ? undefined : Number(timeoutValue);
@@ -302,7 +391,7 @@ async function ack(args) {
       else printFailure(problems);
       return;
     }
-    const delivery = deliverAgyPart({ root, session: pagedSession, requestedPart: partArg, continueNext: partArg === undefined });
+    const delivery = deliverAgyPart({ root, session: pagedSession, requestedPart: partArg, continueNext: partArg === undefined, parallel: parallelPart });
     if (!delivery.ok) {
       if (wantsJson) { console.log(JSON.stringify({ ok: false, problems: delivery.problems })); process.exitCode = 1; }
       else printFailure(delivery.problems);
@@ -343,7 +432,7 @@ async function ack(args) {
     ...(codexState && { prepareDelivery: true, planDelivery: (current, skills) =>
       planCodexAcknowledgment(plan, current, codexState, caller.session, skills) }) });
   const needsDependencies = !rulesOnly && actions.split(',').some(action => ['edit', 'test'].includes(action.trim()));
-  const dependencies = result.ok && needsDependencies ? await ensureDependencies(root, {
+  const dependencies = result.ok && needsDependencies ? await ensureDependenciesFast(root, {
     reason: `preflight:${actions}`,
     timeoutMs: dependencyTimeout,
     onProgress: ({elapsedMs, outputBytes, lastOutputAgeMs}) => console.error(`  dependencies: restoring — ${Math.round(elapsedMs/1000)}s elapsed; ${outputBytes} output bytes; ${lastOutputAgeMs === null ? 'no output yet' : Math.round(lastOutputAgeMs/1000)+'s since output'}`),
@@ -353,13 +442,13 @@ async function ack(args) {
   // ranked operations inside a fresh capsule. Avoid a second catalog lookup.
   const hasHints = /^### (?:Recommended task commands \((?:hybrid|lexical)\)|CLI guidance)$/m.test(result.capsule || '');
   const commands = result.ok && !rulesOnly && (wantsJson || !hasHints)
-    ? await taskCommands(task, { projectRoot: root, limit: wantsJson ? 6 : 3 }) : [];
+    ? await taskCommands(task, { projectRoot: root, limit: wantsJson ? 6 : 3, lexicalOnly: !wantsJson && Boolean(progressive || result.deltaMode) }) : [];
   if (codexCall && ok) {
     const block = stageCodexAcknowledgment({ ...codexCall, session: caller.session, result });
     if (!block) return printFailure(['Codex could not stage the acknowledgment in the current context. Run it again.']);
     if (wantsJson) console.log(JSON.stringify({ ok: true, capsule: block, commands, dependencies }));
     else {
-      printTaskCommands(commands, root);
+      printTaskCommands(commands, root, { compactPluginSummary: true });
       console.log(block);
     }
     return;
@@ -463,7 +552,7 @@ async function ack(args) {
     const age = result.unchanged.ageMs < 60000 ? 'less than a minute ago' : `${Math.round(result.unchanged.ageMs / 60000)} minutes ago`;
     console.log(`✔ tr-preflight recorded: this session received the capsule for this same task ${age}, and its rules and skills are unchanged, so it is not printed again.`);
     for (const note of result.notes || []) console.log(`  note: ${note}`);
-    printTaskCommands(commands, root);
+    printTaskCommands(commands, root, { compactPluginSummary: true });
     finishSession();
     return;
   }
@@ -560,7 +649,7 @@ async function gate(args) {
     if (harness) {
       const identity = { session: sessionOf(call), subagent: isSubagentPayload(call), nativeTool: nativeToolOf(call),
         payload: call, loadedSkill: skillOfPayload(call), nativeToolUseId: call.tool_use_id };
-      const { adapters, failures } = await loadGateAdapters(typeof call.cwd === 'string' ? call.cwd : process.cwd());
+      const { adapters, failures } = await loadGateAdapters(typeof call.cwd === 'string' ? call.cwd : process.cwd(), { onlyHarness: harness });
       const adapter = adapters?.get?.(harness);
       if (!adapter) {
         const native = adapters ? null : normalizeNativeCall(call);
@@ -779,7 +868,22 @@ async function report(args) {
 export function readGateDeclarations(pluginsDir = path.join(globalBrainDirFor(), 'plugins')) {
   const declared = { owned: [], plugins: [] };
   let names;
-  try { names = fs.readdirSync(pluginsDir); } catch { return declared; }
+  try { names = fs.readdirSync(pluginsDir).sort(); } catch { return declared; }
+  const sigParts = [];
+  for (const name of names) {
+    try {
+      const st = fs.statSync(path.join(pluginsDir, name, 'plugin.json'));
+      sigParts.push(`${name}:${Math.trunc(st.mtimeMs)}:${st.size}`);
+    } catch { /* skip */ }
+  }
+  const signature = sigParts.join('|');
+  const cacheFile = path.join(stateDir(), 'gate-declarations-v1.json');
+  try {
+    const cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+    if (cached?.pluginsDir === pluginsDir && cached.signature === signature && cached.declared) {
+      return cached.declared;
+    }
+  } catch { /* cache miss */ }
   for (const name of names) {
     try {
       const manifest = JSON.parse(fs.readFileSync(path.join(pluginsDir, name, 'plugin.json'), 'utf8'));
@@ -790,6 +894,15 @@ export function readGateDeclarations(pluginsDir = path.join(globalBrainDirFor(),
       }
     } catch { /* unreadable manifest: declares nothing */ }
   }
+  writeBookkeeping(cacheFile, target => {
+    const tmp = `${target}.${process.pid}.tmp`;
+    try {
+      fs.writeFileSync(tmp, JSON.stringify({ pluginsDir, signature, declared }), { mode: 0o600 });
+      fs.renameSync(tmp, target);
+    } finally {
+      fs.rmSync(tmp, { force: true });
+    }
+  });
   return declared;
 }
 
@@ -924,14 +1037,17 @@ function judge(call, { payload, harness, readablePaths, session = null, subagent
   // open. Resolve the root the same way the command does.
   const root = findRoot(ackDirectory(call.command || '', call.cwd || process.cwd()));
   const limit = envMaxAgeMs();
-  const declared = readGateDeclarations();
+  let declared = null;
   const runByRouter = Boolean(process.env.TR_META_HARNESS_RUN);
   // Delegated work answers to whoever started it, and nothing here can say who that was.
   const delegated = runByRouter || subagent;
   const own = session ? lastSessionAck(session) : null;
+  const ownForRoot = (own?.roots && typeof own.roots === 'object' && own.roots[root] && !['compact', 'clear'].includes(own.voided))
+    ? own.roots[root]
+    : own;
   // The repository this session is working in: where it acknowledged, not the shell's cwd.
-  const anchor = own?.root || root;
-  const ownAck = own?.voided ? 0 : (own?.at || 0);
+  const anchor = ownForRoot?.root || own?.root || root;
+  const ownAck = own?.voided && !own?.roots?.[root] ? 0 : (ownForRoot?.at || 0);
   const codexNative = Boolean(harness === 'codex' && session && !delegated &&
     (nativeToolUseId || readCodexDelivery(session)));
   // This gate process can ask the same root several times; share one read-only
@@ -956,7 +1072,7 @@ function judge(call, { payload, harness, readablePaths, session = null, subagent
     metaharnessPaused,
     readablePaths,
     skillWrite,
-    ownedCommands: () => declared.owned,
+    ownedCommands: () => (declared ??= readGateDeclarations()).owned,
     pendingDelivery: () => {
       if (!agyPending) return null;
       const cli = resolveCliBrand({ cwd: root }).cliCommand;
@@ -984,9 +1100,12 @@ function judge(call, { payload, harness, readablePaths, session = null, subagent
     promptPending: () => {
       const promptAt = lastPromptMs(session);
       if (!session || delegated || !ownAck || promptAt <= ownAck || !canKeepStamps()) return false;
-      // Covered for this root when the session's latest acknowledgement is in this root and after the prompt.
+      // Covered for this root when the session's latest acknowledgement in this root (or overall) is after the prompt.
       const latest = lastSessionAck(session);
-      if (latest && !latest.voided && latest.root === root && latest.at >= promptAt) return false;
+      if (!latest || ['compact', 'clear'].includes(latest.voided)) return true;
+      const rootEntry = latest.roots?.[root];
+      if (rootEntry && rootEntry.at >= promptAt) return false;
+      if (!latest.voided && latest.root === root && latest.at >= promptAt) return false;
       return true;
     },
     arrival: () => {
@@ -1091,16 +1210,24 @@ function judge(call, { payload, harness, readablePaths, session = null, subagent
     if (loaded && readSkillRuleIndex(root)?.[loaded] && !skillRuleState(root, session).loaded[loaded]) markSkillLoaded(root, session, loaded);
     // A rule edit made through this session's own command (remember/edit/forget, or a write to a
     // rule file) must not force the same session to acknowledge again: the session delivered the
-    // rule change itself. Rebase the session's recorded rule revision to the new source revision
-    // so the next call stays standing (mirrors skill-edit-no-reack for rules).
-    if (session && !delegated && decision.decision === 'allow' && own?.source_revision) {
-      const ruleEdit = typeof call.command === 'string' && /\b(?:total-recall|present|prsnt)\b[^\n]*\b(remember|edit|forget)\b/.test(call.command)
-        || call.tool === 'write' && isRuleSourcePath(call.path);
+    // rule change itself. Rebase the session's recorded rule revision for *this* root only, and
+    // match only real remember/edit/forget subcommands (never `--action read,edit,test`).
+    if (session && !delegated && decision.decision === 'allow' && ownForRoot?.root === root && ownForRoot?.source_revision) {
+      const ruleEdit = (typeof call.command === 'string' &&
+          /(?:^|[;&|]\s*|(?:cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|`<>$()]+)\s*&&\s*))(?:npx\s+)?(?:[^\s;&|`<>$()]*\/)?(?:total-recall|present|prsnt)\s+(?:remember|edit|forget)\b/.test(call.command))
+        || (call.tool === 'write' && isRuleSourcePath(call.path));
       if (ruleEdit) {
         const current = revision(root);
-        if (current && current !== own.source_revision) {
-          const { rules, generations } = currentRuleSet(root, { actions: own.actions || [] });
-          markSessionAck(own.root || root, session, { now: Date.now(), sourceRevision: current, ...(rules && { rules }), ...(generations && { ruleGenerations: generations }), ...(own.task && { task: own.task }), ...(own.actions && { actions: own.actions }) });
+        if (current && current !== ownForRoot.source_revision) {
+          const { rules, generations } = currentRuleSet(root, { actions: ownForRoot.actions || [] });
+          markSessionAck(root, session, {
+            now: Date.now(),
+            sourceRevision: current,
+            ...(rules && { rules }),
+            ...(generations && { ruleGenerations: generations }),
+            ...(ownForRoot.task && { task: ownForRoot.task }),
+            ...(ownForRoot.actions && { actions: ownForRoot.actions }),
+          });
         }
       }
     }
@@ -1221,9 +1348,13 @@ async function remind(args) {
 function sessionStart(args = []) {
   const isAgy = flag(args, '--harness') === 'agy';
   try {
-    if (readPreflightSwitch().disabled) { console.log('{}'); process.exitCode = 0; return; }
     const call = JSON.parse(readStdin() || '{}');
     const session = sessionOf(call);
+    if (session && ['compact', 'clear'].includes(call.source)) {
+      forgetCapsuleDeliveries(session);
+      voidSessionAck(session, call.source);
+    }
+    if (readPreflightSwitch().disabled) { console.log('{}'); process.exitCode = 0; return; }
     // Managed workers inject a full capsule before this native session starts. Their
     // owner must opt into native confirmation at that boundary before Core uses it there.
     const codex = flag(args, '--harness') === 'codex' && !process.env.TR_META_HARNESS_RUN && !isSubagentPayload(call);
@@ -1231,10 +1362,6 @@ function sessionStart(args = []) {
       startCodexDelivery(session, call.source);
       console.log('{}');
       return;
-    }
-    if (session && ['compact', 'clear'].includes(call.source)) {
-      forgetCapsuleDeliveries(session);
-      voidSessionAck(session, call.source);
     }
     if (isAgy || call.hookEventName === 'SessionStart') console.log('{}');
   } catch {

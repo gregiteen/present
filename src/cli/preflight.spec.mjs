@@ -1537,6 +1537,24 @@ describe('Antigravity non-truncating paged tr-preflight delivery (real process)'
         return JSON.parse(hook.stdout.trim().split('\n').pop());
       };
       const before = lastSessionAck(session, { home: isolated });
+      // Regression guard: `--action read,edit,test` on a `context` command in another folder
+      // must never match the `remember|edit|forget` rule-edit rebase or overwrite `sessionAck`.
+      const siblingRepo = path.join(isolated, 'sibling-repo');
+      fs.mkdirSync(siblingRepo, { recursive: true });
+      const crossCtx = spawnSync(process.execPath, [BIN, 'preflight', 'gate'], {
+        cwd: siblingRepo,
+        env,
+        input: JSON.stringify({
+          tool: 'shell',
+          command: `cd ${siblingRepo} && total-recall context "arrival task" --action read,edit,test`,
+          cwd: siblingRepo,
+          conversationId: session,
+        }),
+        encoding: 'utf8',
+      });
+      expect(crossCtx.status, crossCtx.stderr).toBe(0);
+      expect(lastSessionAck(session, { home: isolated })).toEqual(before);
+
       fs.writeFileSync(alertFile, 'Fixture operational alert');
       const first = invoke();
       expect(first.injectSteps?.[0]?.systemMessage?.systemMessage).toContain('Fixture operational alert');

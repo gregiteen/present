@@ -46,10 +46,60 @@ export function defaultPluginDirs(env = process.env) {
  * Synchronously scan plugin directories for manifests declaring `harness.provider`.
  * Safe for hot paths: ignores unreadable or malformed manifests without throwing.
  */
-export function discoverHarnessProviderManifests({ pluginDirs, env = process.env } = {}) {
+export function discoverHarnessProviderManifests({ pluginDirs, env = process.env, onlyHarness = null } = {}) {
   const dirs = Array.isArray(pluginDirs) ? pluginDirs : defaultPluginDirs(env);
   const found = [];
   const seenIds = new Set();
+  const wanted = typeof onlyHarness === 'string' && onlyHarness.trim() ? onlyHarness.trim().toLowerCase() : null;
+
+  const inspectEntry = (root, entryName) => {
+    if (!entryName || entryName.startsWith('.')) return false;
+    const pluginDir = path.join(root, entryName);
+    let stat;
+    try { stat = fs.lstatSync(pluginDir); } catch { return false; }
+    if (!stat.isDirectory() && !stat.isSymbolicLink()) return false;
+    const manifestPath = path.join(pluginDir, 'plugin.json');
+    let manifest;
+    try { manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')); } catch { return false; }
+    const harness = manifest?.harness;
+    if (!harness || typeof harness !== 'object' || typeof harness.provider !== 'string') return false;
+    const id = String(harness.id || manifest.id || '').toLowerCase();
+    if (!ID_RE.test(id) || seenIds.has(id)) return false;
+    const aliases = Array.isArray(harness.aliases) ? harness.aliases.map(a => String(a).toLowerCase()).filter(a => ID_RE.test(a)) : [];
+    if (wanted && id !== wanted && String(manifest.id || '').toLowerCase() !== wanted && !aliases.includes(wanted)) {
+      return false;
+    }
+
+    let realPluginDir;
+    let providerPath;
+    try {
+      realPluginDir = fs.realpathSync(pluginDir);
+      providerPath = fs.realpathSync(path.resolve(realPluginDir, harness.provider));
+    } catch { return false; }
+    const rel = path.relative(realPluginDir, providerPath);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false;
+
+    seenIds.add(id);
+    found.push({
+      id,
+      pluginId: String(manifest.id || id),
+      name: String(harness.name || manifest.name || id),
+      version: String(manifest.version || '0.0.0'),
+      aliases,
+      capabilities: harness.capabilities && typeof harness.capabilities === 'object' ? { ...harness.capabilities } : {},
+      pluginDir: realPluginDir,
+      providerPath,
+    });
+    return true;
+  };
+
+  if (wanted) {
+    for (const root of dirs) {
+      for (const candidate of [wanted, `tr-plugin-${wanted}`, `present-plugin-${wanted}`]) {
+        if (inspectEntry(root, candidate)) return found;
+      }
+    }
+  }
 
   for (const root of dirs) {
     let entries;
@@ -57,36 +107,7 @@ export function discoverHarnessProviderManifests({ pluginDirs, env = process.env
     for (const entry of entries) {
       if (entry.name.startsWith('.')) continue;
       if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-      const pluginDir = path.join(root, entry.name);
-      const manifestPath = path.join(pluginDir, 'plugin.json');
-      let manifest;
-      try { manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')); } catch { continue; }
-      const harness = manifest?.harness;
-      if (!harness || typeof harness !== 'object' || typeof harness.provider !== 'string') continue;
-      const id = String(harness.id || manifest.id || '').toLowerCase();
-      if (!ID_RE.test(id) || seenIds.has(id)) continue;
-
-      // Resolve provider path and ensure it stays inside the plugin directory.
-      let realPluginDir;
-      let providerPath;
-      try {
-        realPluginDir = fs.realpathSync(pluginDir);
-        providerPath = fs.realpathSync(path.resolve(realPluginDir, harness.provider));
-      } catch { continue; }
-      const rel = path.relative(realPluginDir, providerPath);
-      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) continue;
-
-      seenIds.add(id);
-      found.push({
-        id,
-        pluginId: String(manifest.id || id),
-        name: String(harness.name || manifest.name || id),
-        version: String(manifest.version || '0.0.0'),
-        aliases: Array.isArray(harness.aliases) ? harness.aliases.map(a => String(a).toLowerCase()).filter(a => ID_RE.test(a)) : [],
-        capabilities: harness.capabilities && typeof harness.capabilities === 'object' ? { ...harness.capabilities } : {},
-        pluginDir: realPluginDir,
-        providerPath,
-      });
+      if (inspectEntry(root, entry.name) && wanted) return found;
     }
   }
   return found;
@@ -157,8 +178,8 @@ export function validateHarnessProvider(provider, fallbackMeta = {}) {
  * Load and validate all discovered harness provider modules.
  * Broken plugins are recorded in `errors` and never crash discovery of healthy plugins.
  */
-export async function loadHarnessProviders({ pluginDirs, env = process.env, bustCache = false } = {}) {
-  const manifests = discoverHarnessProviderManifests({ pluginDirs, env });
+export async function loadHarnessProviders({ pluginDirs, env = process.env, bustCache = false, onlyHarness = null } = {}) {
+  const manifests = discoverHarnessProviderManifests({ pluginDirs, env, onlyHarness });
   const providers = [];
   const errors = [];
 

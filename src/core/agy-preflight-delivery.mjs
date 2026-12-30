@@ -99,14 +99,53 @@ export function clearAgyDelivery(session, { home = os.homedir(), now = Date.now(
   }
 }
 
-export function formatAgyPart(chunk, part, totalParts, complete, brand = resolveCliBrand()) {
+export function formatAgyPart(chunk, part, totalParts, complete, brand = resolveCliBrand(), remainingParts = null) {
   const displayName = brand?.displayName || 'Present';
   const cli = brand?.cliCommand || 'present';
   const header = `${displayName} preflight capsule — part ${part} of ${totalParts}`;
-  const footer = complete
-    ? `--- END PART ${part} OF ${totalParts} ---\n✔ tr-preflight complete — all ${totalParts} parts delivered; preflight standing is now active.`
-    : `--- END PART ${part} OF ${totalParts} ---\nDo not run other tools yet (parts ${part + 1}..${totalParts} unread). Read the next part with:\n  ${cli} tr-preflight --ack --part ${part + 1}`;
+  let footer;
+  if (complete) {
+    footer = `--- END PART ${part} OF ${totalParts} ---\n✔ tr-preflight complete — all ${totalParts} parts delivered; preflight standing is now active.`;
+  } else {
+    const rem = Array.isArray(remainingParts) && remainingParts.length
+      ? remainingParts
+      : Array.from({ length: Math.max(0, totalParts - part) }, (_, idx) => part + 1 + idx);
+    const nextSequential = rem[0] ?? (part + 1);
+    const parallelHint = part === 1 && rem.length > 1
+      ? `\nOr read all remaining parts in parallel in ONE turn:\n${rem.map(p => `  ${cli} tr-preflight --ack --part ${p} --parallel`).join('\n')}`
+      : '';
+    footer = `--- END PART ${part} OF ${totalParts} ---\nDo not run other tools yet (parts ${rem.join(',')} of ${totalParts} unread). Read the next part with:\n  ${cli} tr-preflight --ack --part ${nextSequential}${parallelHint}`;
+  }
   return `${header}\n\n${chunk}\n\n${footer}`;
+}
+
+function withAgyDeliveryLock(session, home, fn) {
+  const lockPath = `${agyDeliveryPath(session, home)}.lock`;
+  let lockFd = null;
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    try {
+      fs.mkdirSync(path.dirname(lockPath), { recursive: true, mode: 0o700 });
+      lockFd = fs.openSync(lockPath, 'wx', 0o600);
+      fs.writeSync(lockFd, String(process.pid));
+      break;
+    } catch (err) {
+      if (err?.code !== 'EEXIST') break;
+      try {
+        const st = fs.statSync(lockPath);
+        if (Date.now() - st.mtimeMs > 2500) fs.rmSync(lockPath, { force: true });
+      } catch { /* lock already released */ }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (lockFd !== null) {
+      try { fs.closeSync(lockFd); } catch { /* ignore */ }
+      try { fs.rmSync(lockPath, { force: true }); } catch { /* ignore */ }
+    }
+  }
 }
 
 /**
@@ -129,8 +168,10 @@ export function stageAgyAcknowledgment({
     chunks,
     totalParts: chunks.length,
     nextPart: 2,
+    deliveredParts: [1],
     receipt: result.receipt,
     heldSkills,
+    instructionDelivery: result.instructionDelivery || null,
     sourceRevision: result.receipt?.source_revision || null,
   };
   if (!storeAgyDelivery(session, record, home)) {
@@ -152,8 +193,9 @@ export function stageAgyAcknowledgment({
  * Refuses out-of-order/skipped parts, stale prompts, or changed rules/skills (fail-closed).
  */
 export function deliverAgyPart({
-  root: callerRoot, session, requestedPart = null, continueNext = false, home = os.homedir(), now = Date.now(),
+  root: callerRoot, session, requestedPart = null, continueNext = false, parallel = false, home = os.homedir(), now = Date.now(),
 }) {
+  const run = () => {
   const pending = readAgyPending(session, { home });
   if (!pending) {
     return { ok: false, problems: ['There is no pending Antigravity preflight delivery for this session. Run --ack again.'] };
@@ -179,6 +221,11 @@ export function deliverAgyPart({
     return failAndClear('Mandatory or repository skills changed before all preflight parts were read. Run --ack again.');
   }
 
+  const deliveredSet = new Set(
+    Array.isArray(pending.deliveredParts) && pending.deliveredParts.length
+      ? pending.deliveredParts
+      : Array.from({ length: Math.max(1, pending.nextPart - 1) }, (_, idx) => idx + 1),
+  );
   const part = continueNext ? pending.nextPart : Number(requestedPart);
   if (!Number.isInteger(part) || part < 1 || part > pending.totalParts) {
     return {
@@ -186,17 +233,32 @@ export function deliverAgyPart({
       problems: [`Invalid preflight part "${requestedPart}". Expected part ${pending.nextPart} of ${pending.totalParts}. Run: total-recall tr-preflight --ack --part ${pending.nextPart}`],
     };
   }
-  if (part !== pending.nextPart) {
+  if (!parallel && part !== pending.nextPart) {
     return {
       ok: false,
       problems: [`Preflight parts must be read in order (cannot skip to part ${part}). Part ${pending.nextPart} of ${pending.totalParts} is next. Run: total-recall tr-preflight --ack --part ${pending.nextPart}`],
     };
   }
+  if (parallel && part < 2) {
+    return {
+      ok: false,
+      problems: ['Part 1 was already delivered at staging. Request parts 2..N with --parallel.'],
+    };
+  }
 
+  deliveredSet.add(part);
+  const allParts = Array.from({ length: pending.totalParts }, (_, idx) => idx + 1);
+  const remaining = allParts.filter(p => !deliveredSet.has(p));
   const chunk = pending.chunks[part - 1];
-  const isFinal = part === pending.totalParts;
+  const isFinal = remaining.length === 0;
   if (!isFinal) {
-    const updated = { ...pending, nextPart: part + 1, at: now };
+    const nextUnread = remaining[0];
+    const updated = {
+      ...pending,
+      nextPart: nextUnread,
+      deliveredParts: [...deliveredSet].sort((a, b) => a - b),
+      at: now,
+    };
     if (!storeAgyDelivery(session, updated, home)) {
       return { ok: false, problems: ['Could not advance Antigravity preflight delivery state. Retry the same part.'] };
     }
@@ -206,8 +268,9 @@ export function deliverAgyPart({
       complete: false,
       part,
       totalParts: pending.totalParts,
-      nextPart: part + 1,
-      text: formatAgyPart(chunk, part, pending.totalParts, false),
+      nextPart: nextUnread,
+      remainingParts: remaining,
+      text: formatAgyPart(chunk, part, pending.totalParts, false, undefined, remaining),
     };
   }
 
@@ -225,6 +288,7 @@ export function deliverAgyPart({
     taskSkills: receipt.task_skills || [],
     sourceRevision: pending.sourceRevision || undefined,
     attentionHash: receipt.attention_hash,
+    instructionDelivery: pending.instructionDelivery || undefined,
   }, { home, now });
   if (Object.keys(pending.heldSkills || {}).length) {
     recordSkillRuleDelivery(root, session, pending.heldSkills, { home, now });
@@ -250,4 +314,6 @@ export function deliverAgyPart({
     file,
     text: formatAgyPart(chunk, part, pending.totalParts, true),
   };
+  };
+  return parallel ? withAgyDeliveryLock(session, home, run) : run();
 }

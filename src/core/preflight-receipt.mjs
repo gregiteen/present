@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { detectProjectBrain } from './brain-locate.mjs';
 import { changedTaskSkills } from './task-skills.mjs';
 import { currentRuleRevision, currentRuleSet } from './rule-source.mjs';
-import { readPreloadedRulesVerify } from './context-preload.mjs';
+import { readContextPreload, readPreloadedRulesVerify, writeContextPreload } from './context-preload.mjs';
 import { withCallerStore, readCaller, writeCaller, pruneCallers } from './preflight-caller-store.mjs';
 import { fallbackFile, readStamp, rootKey, stateDir, writeBookkeeping, writeStamp } from './preflight-stamps.mjs';
 
@@ -203,7 +203,12 @@ export function checkReceipt(root, { now = Date.now(), maxAgeMs, home = os.homed
 export function checkAgentReceipt(root, session, { home = os.homedir(), ...options } = {}) {
   const here = checkReceipt(root, { home, ...options });
   if (here.ok || !session) return here;
-  const acknowledgedIn = lastSessionAck(session, { home })?.root;
+  const sessionRecord = lastSessionAck(session, { home });
+  if (sessionRecord?.roots && typeof sessionRecord.roots === 'object' && sessionRecord.roots[root]) {
+    const ownRootCheck = checkReceipt(root, { home, ...options });
+    if (ownRootCheck.ok) return ownRootCheck;
+  }
+  const acknowledgedIn = sessionRecord?.root;
   return acknowledgedIn && acknowledgedIn !== root ? checkReceipt(acknowledgedIn, { home, ...options }) : here;
 }
 
@@ -280,9 +285,14 @@ export function checkAnyReceipt(root, { home = os.homedir(), cwd, projectRoot, b
 }
 
 /** Run this package's own CLI, so `ack` uses exactly the semantics every caller gets. */
-function runSelf(args, cwd, { includeInstructionDelivery } = {}) {
+function runSelf(args, cwd, { includeInstructionDelivery, session } = {}) {
   const env = args[0] === 'context'
-    ? { ...process.env, TR_CONTEXT_RECEIPT: '1', TR_CONTEXT_INSTRUCTION_DELIVERY: includeInstructionDelivery ? '1' : '' }
+    ? {
+        ...process.env,
+        TR_CONTEXT_RECEIPT: '1',
+        TR_CONTEXT_INSTRUCTION_DELIVERY: includeInstructionDelivery ? '1' : '',
+        ...(session ? { TR_CONTEXT_SESSION: String(session) } : {}),
+      }
     : process.env;
   const r = spawnSync(process.execPath, [BIN, ...args], { cwd, env, encoding: 'utf8', timeout: SELF_RUN_TIMEOUT_MS, maxBuffer: Infinity });
   return { ok: r.status === 0, out: r.stdout || '', err: r.stderr || '', code: r.status, timedOut: r.error?.code === 'ETIMEDOUT' };
@@ -310,8 +320,18 @@ export function acknowledge({ root, task = '', actions = 'read,edit,test', rules
   cwd, projectRoot, brainDir }) {
   const { hashes, missing, files } = skillHashes(root, home);
   if (missing.length) return { ok: false, problems: missing.map((rel) => `missing mandatory skill: ${rel}`) };
-  const context = run(['context', task || '(no task given)', '--action', actions, ...(rulesOnly ? ['--rules-only'] : []), ...(profile ? ['--profile', profile] : []), ...(progressive ? ['--progressive'] : [])], root,
-    ...(prepareDelivery ? [{ includeInstructionDelivery: true }] : []));
+  const priorSessionDelivery = (run === runSelf && session && !prepareDelivery)
+    ? lastCapsuleDelivery(root, session, { home })
+    : null;
+  const canUseSessionDelta = Boolean(
+    priorSessionDelivery?.instruction_delivery
+    && (now - (priorSessionDelivery.at || 0)) < CAPSULE_REFRESH_MS
+    && !['compact', 'clear'].includes(lastSessionAck(session, { home })?.voided)
+  );
+  const effectiveProfile = profile || (canUseSessionDelta && !rulesOnly ? 'delta' : null);
+  const trackSessionInstructions = Boolean(prepareDelivery || (run === runSelf && session && !rulesOnly));
+  const context = run(['context', task || '(no task given)', '--action', actions, ...(rulesOnly ? ['--rules-only'] : []), ...(effectiveProfile ? ['--profile', effectiveProfile] : []), ...(progressive ? ['--progressive'] : [])], root,
+    ...(trackSessionInstructions ? [{ includeInstructionDelivery: true, session }] : []));
   if (context.timedOut) return { ok: false, problems: [timedOutProblem('context')] };
   if (!context.ok || !/^ready:true(?:\s|$)/.test(context.out)) {
     return { ok: false, problems: ['total-recall context did not return ready:true',
@@ -329,8 +349,9 @@ export function acknowledge({ root, task = '', actions = 'read,edit,test', rules
     }
   }
   const version = (context.out.match(/version:([0-9a-f]+)/) || [])[1] || null;
+  const derivedDir = derivedDirOf(root);
   const preloadedRules = run === runSelf && sourceRevision
-    ? readPreloadedRulesVerify(derivedDirOf(root), root, { expectedSourceRevision: sourceRevision, skills: hashes, now })
+    ? readPreloadedRulesVerify(derivedDir, root, { expectedSourceRevision: sourceRevision, skills: hashes, now })
     : null;
   const rules = preloadedRules || run(['rules', 'verify'], root);
   if (rules.timedOut) return { ok: false, problems: [timedOutProblem('rules verify')] };
@@ -339,6 +360,27 @@ export function acknowledge({ root, task = '', actions = 'read,edit,test', rules
   // reverts to its full text, so it neither blocks the acknowledgement nor earns a note (R-RB6).
   const onlyStale = ruleProblems.length > 0 && ruleProblems.every((line) => /^✖ (stale|orphan) curation:/.test(line));
   if (!rules.ok && !onlyStale) return { ok: false, problems: ['total-recall rules verify failed', (rules.out || rules.err).trim().split('\n').slice(0, 5).join(' | ')] };
+  if (run === runSelf && !preloadedRules && derivedDir && sourceRevision && currentRuleRevision(root) === sourceRevision) {
+    try {
+      const existingPreload = readContextPreload(derivedDir) || {};
+      writeContextPreload(derivedDir, {
+        ...existingPreload,
+        generatedAt: existingPreload.generatedAt || new Date(now).toISOString(),
+        root: path.resolve(root),
+        projectRoot: existingPreload.projectRoot || path.resolve(root),
+        sourceRevision,
+        skills: hashes,
+        rulesVerify: {
+          ok: Boolean(rules.ok),
+          out: String(rules.out || ''),
+          err: String(rules.err || ''),
+          code: rules.code ?? (rules.ok ? 0 : 1),
+          sourceRevision,
+          at: new Date(now).toISOString(),
+        },
+      });
+    } catch { /* advisory cache write never blocks preflight */ }
+  }
   if (sourceRevision && currentRuleRevision(root) !== sourceRevision) return { ok: false, problems: ['Rule sources changed while preparing the acknowledgment'] };
   const rulesHash = (context.out.match(/\brules_hash:([0-9a-f]+)/) || [])[1] || null;
   // `rules verify` warns once per action list. An agent acknowledged for one list, so it hears about that one, once.
@@ -373,10 +415,27 @@ export function acknowledge({ root, task = '', actions = 'read,edit,test', rules
     receipt.capsule = delivery.mode;
     return { ok: true, problems: [], receipt, delivery, heldSkills, ...(notes.length && { notes }) };
   }
+  const sessionInstructionReceipt = (!prepareDelivery && session && instructionDelivery)
+    ? (instructionDelivery.orderIndependent
+      ? instructionDelivery
+      : (Array.isArray(instructionDelivery.instructions)
+        ? {
+            session,
+            generation: '1',
+            scope: instructionDelivery.scope,
+            instructions: instructionDelivery.instructions.map(({ id, revision }) => ({ id, revision })),
+            ...(Array.isArray(instructionDelivery.supportingHashes) && { supportingHashes: instructionDelivery.supportingHashes }),
+            orderIndependent: true,
+          }
+        : null))
+    : null;
+  const deltaMode = /^ready:true\s+profile:delta\s+mode:(reuse|append)\b/.exec(context.out)?.[1] || null;
   if (deferReceipt) {
     return { ok: true, problems: [], receipt, file: null, skillFiles: files,
-      ...(deferSessionDelivery && { deferredSessionDelivery: { heldSkills, unchanged } }),
+      ...(deferSessionDelivery && { deferredSessionDelivery: { heldSkills, unchanged, instructionDelivery: sessionInstructionReceipt } }),
       heldSkills,
+      instructionDelivery: sessionInstructionReceipt,
+      deltaMode,
       capsule: unchanged ? null : context.out.replace(/^TASK-SKILL-RECEIPT: [\w-]+\n/m, '').replace(/^PREFLIGHT: .*\n/m, '').trimEnd(),
       unchanged: unchanged ? { ageMs: now - last.at } : null,
       ...(notes.length ? { notes } : {}) };
@@ -386,11 +445,13 @@ export function acknowledge({ root, task = '', actions = 'read,edit,test', rules
   if (!file) return { ok: false, problems: [`could not write the receipt to ${receiptPath(root, home)} or the temp folder`] };
   pruneSessionStamps(home, now);
   if (session && !unchanged && !deferSessionDelivery) {
-    recordCapsuleDelivery(root, session, { rulesHash, skills: hashes, task, taskSkills, sourceRevision, attentionHash }, { home, now });
+    recordCapsuleDelivery(root, session, { rulesHash, skills: hashes, task, taskSkills, sourceRevision, attentionHash, instructionDelivery: sessionInstructionReceipt }, { home, now });
     if (Object.keys(heldSkills).length) recordSkillRuleDelivery(root, session, heldSkills, { home, now });
   }
   return { ok: true, problems: [], receipt, file, skillFiles: files,
-    ...(deferSessionDelivery && { deferredSessionDelivery: { heldSkills, unchanged } }),
+    ...(deferSessionDelivery && { deferredSessionDelivery: { heldSkills, unchanged, instructionDelivery: sessionInstructionReceipt } }),
+    instructionDelivery: sessionInstructionReceipt,
+    deltaMode,
     // The notice tells a reader of `context` to go and run this command, which has just happened.
     capsule: unchanged ? null : context.out.replace(/^TASK-SKILL-RECEIPT: [\w-]+\n/m, '').replace(/^PREFLIGHT: .*\n/m, '').trimEnd(),
     unchanged: unchanged ? { ageMs: now - last.at } : null,
@@ -404,7 +465,7 @@ export function commitDeferredReceipt(root, result, { home = os.homedir(), now =
   pruneSessionStamps(home, now);
   if (session && !result.unchanged && !deferSessionDelivery) {
     const r = result.receipt;
-    recordCapsuleDelivery(root, session, { rulesHash: r.rules_hash, skills: r.skills, task: r.task, taskSkills: r.task_skills || [], sourceRevision: r.source_revision, attentionHash: r.attention_hash }, { home, now });
+    recordCapsuleDelivery(root, session, { rulesHash: r.rules_hash, skills: r.skills, task: r.task, taskSkills: r.task_skills || [], sourceRevision: r.source_revision, attentionHash: r.attention_hash, instructionDelivery: result.instructionDelivery || undefined }, { home, now });
     if (Object.keys(result.heldSkills || {}).length) recordSkillRuleDelivery(root, session, result.heldSkills, { home, now });
   }
   return { ok: true, file, problems: [] };
@@ -420,8 +481,8 @@ const sizeNotePath = (root, home) => path.join(stateDir(home), scoped('sizenote'
  * `--continue`). Key on the acknowledgment's meaning — verb, root, and the task/action words —
  * so adding `--json` or reading a page never breaks the session binding.
  */
-const CALLER_IGNORED = new Set(['--json', '--continue', '--part', '--quiet', '--progressive']);
-const CALLER_VALUE_FLAGS = new Set(['--task', '--action', '--repo', '--rules-only', '--skill', '--part', '--dependency-idle-timeout-ms']);
+const CALLER_IGNORED = new Set(['--json', '--continue', '--part', '--parallel', '--quiet', '--progressive', '--full-capsule']);
+const CALLER_VALUE_FLAGS = new Set(['--task', '--action', '--repo', '--rules-only', '--skill', '--part', '--profile', '--dependency-idle-timeout-ms']);
 function callerKeyWords(args) {
   const words = [];
   for (let i = 0; i < args.length; i++) {
@@ -600,15 +661,35 @@ const delegatedPath = (root, home) => path.join(stateDir(home), scoped('delegate
 
 /** The gate saw this session run the acknowledgement in this repository. */
 export function markSessionAck(root, session, { home = os.homedir(), now = Date.now(), sourceRevision, rules, ruleGenerations, task, actions } = {}) {
-  writeBookkeeping(sessionAckPath(session, home), (target) => fs.writeFileSync(target, JSON.stringify({ at: now, root, ...(sourceRevision && { source_revision: sourceRevision }), ...(rules && typeof rules === 'object' && { rules }), ...(ruleGenerations && typeof ruleGenerations === 'object' && { rule_generations: ruleGenerations }), ...(task && { task }), ...(actions && { actions }) }), { mode: 0o600 }));
+  const prev = lastSessionAck(session, { home });
+  const entry = {
+    at: now,
+    root,
+    ...(sourceRevision && { source_revision: sourceRevision }),
+    ...(rules && typeof rules === 'object' && { rules }),
+    ...(ruleGenerations && typeof ruleGenerations === 'object' && { rule_generations: ruleGenerations }),
+    ...(task && { task }),
+    ...(actions && { actions }),
+  };
+  const priorRoots = (prev?.roots && typeof prev.roots === 'object' && !['compact', 'clear'].includes(prev.voided))
+    ? { ...prev.roots }
+    : (prev && !prev.voided && prev.root && prev.root !== root ? { [prev.root]: { at: prev.at, root: prev.root, ...(prev.source_revision && { source_revision: prev.source_revision }), ...(prev.rules && { rules: prev.rules }), ...(prev.rule_generations && { rule_generations: prev.rule_generations }), ...(prev.task && { task: prev.task }), ...(prev.actions && { actions: prev.actions }) } } : {});
+  priorRoots[root] = entry;
+  const payload = Object.keys(priorRoots).length > 1 ? { ...entry, roots: priorRoots } : entry;
+  writeBookkeeping(sessionAckPath(session, home), (target) => fs.writeFileSync(target, JSON.stringify(payload), { mode: 0o600 }));
 }
 
 /** Admission is not acknowledgment. A pending session cannot borrow another
  * agent's receipt or retain standing from an earlier task if this attempt fails.
  */
 export function markSessionAckPending(root, session, { home = os.homedir(), now = Date.now(), reason = 'ack-pending' } = {}) {
+  const prev = lastSessionAck(session, { home });
+  const priorRoots = (prev?.roots && typeof prev.roots === 'object' && !['compact', 'clear'].includes(prev.voided))
+    ? { ...prev.roots }
+    : (prev && !prev.voided && prev.root && prev.root !== root ? { [prev.root]: { at: prev.at, root: prev.root, ...(prev.source_revision && { source_revision: prev.source_revision }), ...(prev.rules && { rules: prev.rules }), ...(prev.rule_generations && { rule_generations: prev.rule_generations }), ...(prev.task && { task: prev.task }), ...(prev.actions && { actions: prev.actions }) } } : null);
+  if (priorRoots) delete priorRoots[root];
   writeBookkeeping(sessionAckPath(session, home), target => fs.writeFileSync(target,
-    JSON.stringify({ at: now, root, voided: reason }), { mode: 0o600 }));
+    JSON.stringify({ at: now, root, voided: reason, ...(priorRoots && Object.keys(priorRoots).length ? { roots: priorRoots } : {}) }), { mode: 0o600 }));
 }
 
 /** Non-native harnesses have no result hook: commit only after successful CLI
@@ -622,11 +703,11 @@ export function completeSessionAcknowledgment(root, caller, result, { home = os.
       current.at !== caller.at || lastPromptMs(session, { home }) > caller.at) return false;
   const sourceRevision = result.receipt.source_revision;
   if (sourceRevision && currentRuleRevision(root) !== sourceRevision) return false;
-  const { heldSkills, unchanged } = result.deferredSessionDelivery;
+  const { heldSkills, unchanged, instructionDelivery } = result.deferredSessionDelivery;
   if (!unchanged) {
     const receipt = result.receipt;
     recordCapsuleDelivery(root, session, { rulesHash: receipt.rules_hash, skills: receipt.skills,
-      task: receipt.task, taskSkills: receipt.task_skills || [], sourceRevision, attentionHash: receipt.attention_hash }, { home, now });
+      task: receipt.task, taskSkills: receipt.task_skills || [], sourceRevision, attentionHash: receipt.attention_hash, instructionDelivery }, { home, now });
     if (Object.keys(heldSkills).length) recordSkillRuleDelivery(root, session, heldSkills, { home, now });
   }
   markSessionAck(root, session, { home, now, sourceRevision, rules: result.receipt.rules, ruleGenerations: result.receipt.rule_generations, task: result.receipt.task, actions: result.receipt.actions });
@@ -684,29 +765,35 @@ export function lastDelegatedMs(root, { home = os.homedir(), revision = currentR
  * recorded. It creates a new file, because rewriting an existing one can succeed where
  * creating one would not.
  */
+let lastStampCheck = { key: '', at: 0, ok: false };
 export function canKeepStamps({ home = os.homedir(), now = Date.now() } = {}) {
-  const probe = path.join(stateDir(home), `stamp-probe-${process.pid}-${now}`);
+  const sDir = stateDir(home);
+  const fDir = path.dirname(fallbackFile(path.join(sDir, 'x')));
+  let sMode = -1, fMode = -1;
+  try { sMode = fs.statSync(sDir).mode; } catch { /* absent */ }
+  try { fMode = fs.statSync(fDir).mode; } catch { /* absent */ }
+  const cacheKey = `${home}:${sMode}:${fMode}:${process.env.TMPDIR || ''}`;
+  if (lastStampCheck.key === cacheKey && Math.abs(now - lastStampCheck.at) < 250) {
+    return lastStampCheck.ok;
+  }
+  const probe = path.join(sDir, `stamp-probe-${process.pid}-${now}`);
   const written = writeBookkeeping(probe, (target) => fs.writeFileSync(target, '', { mode: 0o600, flag: 'wx' }));
   if (written) { try { fs.rmSync(written); } catch { /* left behind, harmless */ } }
-  return written !== null;
+  const ok = written !== null;
+  lastStampCheck = { key: cacheKey, at: now, ok };
+  return ok;
 }
 
-/**
- * Whether this session may pass on the repository's receipt.
- * - A harness that sends no session id keeps the repository rule.
- * - A session passes once it has acknowledged, in any repository, for the receipt's window. The
- *   receipt need not be its own: a sandbox can stop it writing one, and it has still read the capsule.
- * - Some harnesses give a subagent its own session with no link to its parent. A session that has
- *   never acknowledged counts as delegated while an acknowledged session's subagent window is open.
- *   An unrelated agent starting here in that window also passes; keeping subagents unblocked wins.
- * - A session whose acknowledgement was voided by compaction or clear has no standing until it acknowledges again.
- * - If no stamp can be kept, the acknowledgement could never be recorded, so it is not required.
- */
 export function sessionHasStanding(root, session, { limitMs = DEFAULT_MAX_AGE_MS, home = os.homedir(), now = Date.now(), revision = currentRuleRevision, ruleSet = currentRuleSet } = {}) {
   if (!session) return true;
-  const record = lastSessionAck(session, { home });
+  const rawRecord = lastSessionAck(session, { home });
   // A voided acknowledgement is this session's own loss, so a subagent window cannot cover it.
-  if (record?.voided) return !canKeepStamps({ home, now });
+  if (rawRecord?.voided && (['compact', 'clear'].includes(rawRecord.voided) || !rawRecord.roots?.[root])) {
+    return !canKeepStamps({ home, now });
+  }
+  const record = (!rawRecord?.voided && rawRecord?.root === root)
+    ? rawRecord
+    : (rawRecord?.roots?.[root] || rawRecord);
   // With a per-rule map, a rule edit that did not touch a delivered rule keeps the session standing.
   // Sessions that acknowledged before per-rule receipts fall back to the aggregate revision.
   const standingAfterRules = () => {

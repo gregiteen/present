@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { CAPSULE_REFRESH_MS, SAME_TASK_MS, SKILLS, markSkillLoaded, readSkillRuleIndex, recordSkillRuleDelivery, skillRuleState, writeSkillRuleIndex, acknowledge, checkAgentReceipt, checkAnyReceipt, checkReceipt, consultPath, findRoot, forgetCapsuleDeliveries, lastArrivalMs, lastCapsuleDelivery, lastSessionAck, markArrival, markSessionAck, markSessionAckPending, completeSessionAcknowledgment, markPrompt, voidSessionAck, lastConsultMs, noteCaller, readReceipt, recordCapsuleDelivery, takeCaller, receiptPath, skillHashes, touchConsult, recordDecision, readDecisions, decisionsLogPath } from './preflight-receipt.mjs';
+import { CAPSULE_REFRESH_MS, SAME_TASK_MS, SKILLS, markSkillLoaded, readSkillRuleIndex, recordSkillRuleDelivery, sessionHasStanding, skillRuleState, writeSkillRuleIndex, acknowledge, checkAgentReceipt, checkAnyReceipt, checkReceipt, consultPath, findRoot, forgetCapsuleDeliveries, lastArrivalMs, lastCapsuleDelivery, lastSessionAck, markArrival, markSessionAck, markSessionAckPending, completeSessionAcknowledgment, markPrompt, voidSessionAck, lastConsultMs, noteCaller, readReceipt, recordCapsuleDelivery, takeCaller, receiptPath, skillHashes, touchConsult, recordDecision, readDecisions, decisionsLogPath } from './preflight-receipt.mjs';
 
 let root;
 let home;
@@ -676,6 +676,30 @@ describe('receipt permissions and optional workspace scoping (A-SEC-06)', () => 
       expect(checkAnyReceipt(other, { home }).ok).toBe(true);
     } finally {
       fs.rmSync(other, { recursive: true, force: true });
+    }
+  });
+
+  it('preserves per-repository standing across multiple checkouts in the same session without clobbering prior roots', () => {
+    const repoB = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tr-pf-multi-root-')));
+    try {
+      for (const rel of SKILLS) {
+        const f = path.join(repoB, rel);
+        fs.mkdirSync(path.dirname(f), { recursive: true });
+        fs.writeFileSync(f, `skill ${rel}`);
+      }
+      const sess = 'multi-repo-sess-01';
+      expect(acknowledge({ root, home, session: sess, task: 'work A', run: run() }).ok).toBe(true);
+      markSessionAck(root, sess, { home, now: Date.now(), task: 'work A', actions: ['read', 'edit'] });
+      expect(sessionHasStanding(root, sess, { home })).toBe(true);
+
+      expect(acknowledge({ root: repoB, home, session: sess, task: 'work B', run: run() }).ok).toBe(true);
+      markSessionAck(repoB, sess, { home, now: Date.now(), task: 'work B', actions: ['read', 'edit'] });
+
+      // Both repositories keep independent standing in the same session!
+      expect(sessionHasStanding(repoB, sess, { home })).toBe(true);
+      expect(sessionHasStanding(root, sess, { home })).toBe(true);
+    } finally {
+      fs.rmSync(repoB, { recursive: true, force: true });
     }
   });
 });

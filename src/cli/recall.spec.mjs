@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createFieldFixture } from '../../fixtures/vector-field/brain.mjs';
-import recall, { searchRecallBrain } from './recall.mjs';
+import recall, { excerptRecallBody, searchRecallBrain } from './recall.mjs';
 import { compileField } from '../core/vector-field.mjs';
 import { readAccess } from '../core/access-ledger.mjs';
 import { evaluateField } from '../core/field-evaluation.mjs';
@@ -84,5 +84,20 @@ describe('recall field flag and paired evaluation', () => {
     await expect(evaluateField([], { search })).rejects.toThrow('nonempty');
     await expect(evaluateField([{ query: 'one', relevant: [] }], { search })).rejects.toThrow('nonempty');
     await expect(evaluateField(queries, { search, topK: 0 })).rejects.toThrow('topK');
+  });
+
+  it('supports --limit alias and excerpts multi-page bodies in text mode unless --full is passed', async () => {
+    const longBody = Array.from({ length: 40 }, (_, i) =>
+      i === 22 ? 'Line 23: Antigravity truncation cap is 10KB per shell tool call.' : `Filler line ${i + 1}: generic padding text for testing.`,
+    ).join('\n');
+    const excerpt = excerptRecallBody(longBody, 'antigravity truncation');
+    expect(excerpt.truncated).toBe(true);
+    expect(excerpt.lines.join('\n')).toContain('Antigravity truncation cap is 10KB');
+    expect(excerpt.lines.join('\n')).toContain('pass --full for complete body');
+    expect(excerpt.lines.join('\n').length).toBeLessThan(650);
+
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await recall(['rollback', '--project', '--limit', '1', '--format', 'json']);
+    expect(JSON.parse(log.mock.calls.at(-1)[0])).toHaveLength(1);
   });
 });

@@ -8,12 +8,12 @@ import { getNodes } from '../core/vault-cache.mjs';
 import { mergeGlobalRuleNodes, legacyRuleContributions, ruleSourceRevision } from '../core/rule-source.mjs';
 import { compileContext, capsuleResponse, renderCapsule, CONTEXT_PROFILES, PROGRESSIVE_STAGES } from '../core/context-compiler.mjs';
 import { isBrainEnabled, resolveRegisteredRepoRoot, globalBrainDirFor } from '../core/brain-registry.mjs';
-import { preloadRepositoryContext, readPreloadedProjectSummary } from '../core/context-preload.mjs';
+import { preloadRepositoryContext, projectDocsSignature, readContextPreload, readPreloadedProjectSummary, writeContextPreload } from '../core/context-preload.mjs';
 import { surfaceInputsHash } from '../core/command-surface.mjs';
 import { readConfigValue } from './config.mjs';
 import { recordCapsule } from '../core/context-telemetry.mjs';
 import { curatedRules, estimateTokens, renderRule, routedRuleIndex, selectSkillRules } from '../core/context-policy.mjs';
-import { findRoot, lastCapsuleDelivery, recordCapsuleDelivery, recordSkillRuleDelivery, skillHashes, takeCaller, writeSkillRuleIndex } from '../core/preflight-receipt.mjs';
+import { CAPSULE_REFRESH_MS, findRoot, lastCapsuleDelivery, recordCapsuleDelivery, recordSkillRuleDelivery, skillHashes, takeCaller, writeSkillRuleIndex } from '../core/preflight-receipt.mjs';
 import { changedTaskSkills, resolveTaskSkills, taskSkillBindings, withStartupSkill } from '../core/task-skills.mjs';
 import { isLessonsPaused, lessonsHeldUntil } from '../core/internal-sessions.mjs';
 import { readActivationRecord, projectActivationOverride } from '../core/plugin-state.mjs';
@@ -84,7 +84,25 @@ function projectSummary(projectRoot, derivedDir = null) {
     const preloaded = readPreloadedProjectSummary(derivedDir, projectRoot);
     if (preloaded.hit) return preloaded.summary;
   }
-  return fetchProjectSummaryLive(projectRoot);
+  const live = fetchProjectSummaryLive(projectRoot);
+  if (live && derivedDir && projectRoot) {
+    try {
+      const existing = readContextPreload(derivedDir) || {};
+      const nowIso = new Date().toISOString();
+      writeContextPreload(derivedDir, {
+        ...existing,
+        generatedAt: existing.generatedAt || nowIso,
+        root: existing.root || path.resolve(projectRoot),
+        projectRoot: path.resolve(projectRoot),
+        projectBrief: {
+          docsSignature: projectDocsSignature(projectRoot),
+          summary: live,
+          at: nowIso,
+        },
+      });
+    } catch { /* advisory cache write never blocks context */ }
+  }
+  return live;
 }
 
 function runRulesVerifyLive(root) {
@@ -343,7 +361,8 @@ Delivers each applicable rule as verified concise wording or its full original, 
   const query = remainingArgs[0];
   // The gate names the session that is about to run this command in a note that lives for seconds,
   // and a capsule build can outlive it. Claim the note now, and record the delivery with it below.
-  const caller = takeCaller(targetRoot, 'context', { args });
+  const receiptMetadata = process.env.TR_CONTEXT_RECEIPT === '1';
+  const caller = takeCaller(targetRoot, 'context', { args }) || (receiptMetadata && process.env.TR_CONTEXT_SESSION ? process.env.TR_CONTEXT_SESSION : null);
   const configuredBudget = (() => {
     for (const candidate of [layer === 'global' ? 'global' : 'project', 'global']) {
       try {
@@ -354,14 +373,15 @@ Delivers each applicable rule as verified concise wording or its full original, 
     return undefined;
   })();
   let actions = [], budget = configuredBudget ?? 4000, format = 'text', includeKnowledge = true, debug = false, profile = 'full';
+  let explicitProfile = false, explicitFullCapsule = false, explicitKnowledge = false, explicitRulesOnly = false;
   let runtimeHarness = null, runtimeNode = null, runtimeEnv = null;
   let progressive = false, progressiveStage = null, cursorId = null;
-  const receiptMetadata = process.env.TR_CONTEXT_RECEIPT === '1';
-  const includeInstructionDelivery = receiptMetadata && process.env.TR_CONTEXT_INSTRUCTION_DELIVERY === '1';
+  const includeInstructionDelivery = receiptMetadata ? process.env.TR_CONTEXT_INSTRUCTION_DELIVERY === '1' : Boolean(caller);
   for (let i = 1; i < remainingArgs.length; i++) {
     const flag = remainingArgs[i];
-    if (flag === '--rules-only') { includeKnowledge = false; continue; }
-    if (flag === '--knowledge') { includeKnowledge = true; continue; }
+    if (flag === '--rules-only') { includeKnowledge = false; explicitRulesOnly = true; continue; }
+    if (flag === '--knowledge') { includeKnowledge = true; explicitKnowledge = true; continue; }
+    if (flag === '--full-capsule') { includeKnowledge = true; explicitFullCapsule = true; continue; }
     if (flag === '--debug') { debug = true; continue; }
     if (flag === '--progressive') { progressive = true; continue; }
     if (flag === '--json') { format = 'json'; continue; }
@@ -373,6 +393,7 @@ Delivers each applicable rule as verified concise wording or its full original, 
       const normalized = String(value || '').trim().toLowerCase();
       if (!CONTEXT_PROFILES.includes(normalized)) throw new Error(`Unknown --profile "${value}". Expected one of: ${CONTEXT_PROFILES.join(', ')}`);
       profile = normalized;
+      explicitProfile = true;
     } else if (flag === '--stage') {
       const parsedStage = Number(value);
       if (!Number.isInteger(parsedStage) || !PROGRESSIVE_STAGES.includes(parsedStage)) {
@@ -388,7 +409,19 @@ Delivers each applicable rule as verified concise wording or its full original, 
     else if (flag === '--env') runtimeEnv = value || null;
     else throw new Error(`Unknown context option: ${flag}`);
   }
+  const directAgyShell = !receiptMetadata && !process.env.VITEST && !process.env.VITEST_WORKER_ID
+    && Boolean(process.env.ANTIGRAVITY_AGENT || runtimeHarness === 'agy');
+  if (directAgyShell && format === 'text' && !progressive && !explicitFullCapsule && !explicitKnowledge && !explicitRulesOnly) {
+    progressive = true;
+    progressiveStage = 0;
+  }
   if (progressive && progressiveStage === null) progressiveStage = 0;
+  if (!receiptMetadata && !explicitProfile && caller) {
+    const priorForCaller = lastCapsuleDelivery(targetRoot, caller);
+    if (priorForCaller?.instruction_delivery && (Date.now() - Number(priorForCaller.at || 0)) < CAPSULE_REFRESH_MS) {
+      profile = 'delta';
+    }
+  }
   const runtimeContext = (runtimeHarness || runtimeNode || runtimeEnv)
     ? { ...(runtimeHarness && { harness: runtimeHarness }), ...(runtimeNode && { node: runtimeNode }), ...(runtimeEnv && { environment: runtimeEnv }) }
     : null;
@@ -496,14 +529,15 @@ Delivers each applicable rule as verified concise wording or its full original, 
   } catch { /* the gate then asks for nothing */ }
   const heldSkillIds = [...new Set([...taskSkills.map(({ skillId }) => skillId), ...routedSkills])].filter(id => Object.hasOwn(skillIndex, id));
   const heldSkills = Object.fromEntries(heldSkillIds.map(id => [id, skillIndex[id].hash]));
-  const line = format === 'text' ? skillRulesLine(Object.fromEntries(Object.entries(skillIndex).filter(([id]) => !Object.hasOwn(heldSkills, id)))) : '';
+  const isCleanDelta = Boolean(result.deltaDelivery && (result.deltaDelivery.mode === 'reuse' || result.deltaDelivery.mode === 'append') && retainedDelivery?.supportingHashes?.length);
+  const line = format === 'text' && !isCleanDelta ? skillRulesLine(Object.fromEntries(Object.entries(skillIndex).filter(([id]) => !Object.hasOwn(heldSkills, id)))) : '';
   if (line) output = `${output}\n\n---\n\n${line}`;
   if (format === 'text' && receiptMetadata) {
     // Acknowledgement verifies these local source bindings and removes the private line before printing.
     const encoded = Buffer.from(JSON.stringify({ taskSkills, heldSkills, sourceRevision, attentionHash: result.stats.attention_hash,
       ...(result.stats.rules_map && { rulesMap: result.stats.rules_map }),
       ...(result.stats.rule_generations && { ruleGenerations: result.stats.rule_generations }),
-      ...(includeInstructionDelivery && { instructionDelivery: result.instructionDelivery }) })).toString('base64url');
+      ...(includeInstructionDelivery && { instructionDelivery: result.deltaDelivery?.receipt || result.instructionDelivery }) })).toString('base64url');
     output = output.replace('\n', `\nTASK-SKILL-RECEIPT: ${encoded}\n`);
   }
   console.log(output);
@@ -515,5 +549,5 @@ Delivers each applicable rule as verified concise wording or its full original, 
   if (!response.ready) process.exitCode = 2;
   else if (!receiptMetadata) noteDelivery(caller, query, result.stats.rules_hash, taskSkills, heldSkills, sourceRevision,
     layer === 'auto' && includeKnowledge && ['read', 'edit', 'test'].every(action => actions.includes(action)), targetRoot, result.stats.attention_hash,
-    result.deltaDelivery?.receipt || null);
+    result.deltaDelivery?.receipt || result.instructionDelivery || null);
 }

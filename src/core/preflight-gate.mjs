@@ -76,12 +76,14 @@ function cliNamePattern(binNames = CLI_BIN_NAMES) {
 
 function buildSatisfyingRegex(binNames = CLI_BIN_NAMES) {
   const bins = cliNamePattern(binNames);
-  return new RegExp(`^(?:cd[ \\t]+[^\\s;&|\`<>$()]+[ \\t]*&&\\s*|env[ \\t]+-C[ \\t]+[^\\s;&|\`<>$()]+[ \\t]+)?(npx[ \\t]+)?(${bins}|node[ \\t]+[^\\s;&|\`<>$()]*bin\\/(?:total-recall|present)\\.mjs)[ \\t]+(tr-preflight|preflight|context|compact|recall|rules|help|--help)([ \\t]+[^;&|\`<>$()\\n]*)?$`);
+  const pathBin = `(?:[^\\s;&|\`<>$()]*\\/)?${bins}`;
+  return new RegExp(`^(?:cd[ \\t]+[^\\s;&|\`<>$()]+[ \\t]*&&\\s*|env[ \\t]+-C[ \\t]+[^\\s;&|\`<>$()]+[ \\t]+)?(npx[ \\t]+)?(${pathBin}|node[ \\t]+[^\\s;&|\`<>$()]*bin\\/(?:total-recall|present)\\.mjs)[ \\t]+(tr-preflight|preflight|context|compact|recall|rules|help|flag|alerts|operator-alerts|--help)([ \\t]+[^;&|\`<>$()\\n]*)?$`);
 }
 
 function buildPlainTrRegex(binNames = CLI_BIN_NAMES) {
   const bins = cliNamePattern(binNames);
-  return new RegExp(`^(?:cd\\s+\\S+\\s*&&\\s*|env\\s+-C\\s+\\S+\\s+)?(npx\\s+)?(${bins}|node\\s+\\S*bin\\/(?:total-recall|present)\\.mjs)\\s`);
+  const pathBin = `(?:\\S*\\/)?${bins}`;
+  return new RegExp(`^(?:cd\\s+\\S+\\s*&&\\s*|env\\s+-C\\s+\\S+\\s+)?(npx\\s+)?(${pathBin}|node\\s+\\S*bin\\/(?:total-recall|present)\\.mjs)\\s`);
 }
 
 const SATISFYING = buildSatisfyingRegex(CLI_BIN_NAMES);
@@ -233,7 +235,8 @@ function isOwnerSearch(command, binNames = CLI_BIN_NAMES) {
   const prefix = /^(?:cd[ \t]+("[^"]*"|'[^']*'|[^\s;&|`<>$()]+)[ \t]*&&[ \t]*|env[ \t]+-C[ \t]+("[^"]*"|'[^']*'|[^\s;&|`<>$()]+)[ \t]+)/.exec(raw);
   const text = prefix ? raw.slice(prefix[0].length) : raw;
   const bins = cliNamePattern(binNames);
-  if (!new RegExp(`^(?:(?:npx[ \\t]+)?${bins}|node[ \\t]+[^\\s;&|\`<>$()]*bin\\/(?:total-recall|present)\\.mjs)[ \\t]+fs[ \\t]+grep[ \\t]+[^\\n]+$`).test(text)) return false;
+  const pathBin = `(?:[^\\s;&|\`<>$()]*\\/)?${bins}`;
+  if (!new RegExp(`^(?:(?:npx[ \\t]+)?${pathBin}|node[ \\t]+[^\\s;&|\`<>$()]*bin\\/(?:total-recall|present)\\.mjs)[ \\t]+fs[ \\t]+grep[ \\t]+[^\\n]+$`).test(text)) return false;
   // A redirect (`>`, `>>`, `<`) is a shell operator, not a word; shellCommands keeps it
   // inside a word, so check the raw text for any operator before trusting the parse.
   if (/[|&;`$()<>]/.test(blankLiterals(text))) return false;
@@ -243,7 +246,7 @@ function isOwnerSearch(command, binNames = CLI_BIN_NAMES) {
   if (words.some(w => /[|&;`$]/.test(w))) return false;
   let i = 0;
   if (words[i] === 'npx' && binNames.has(words[i + 1])) i = 2;
-  else if (binNames.has(words[i])) i = 1;
+  else if (binNames.has(words[i]) || (words[i]?.includes('/') && binNames.has(path.basename(words[i])))) i = 1;
   else if (words[i] === 'node' && /bin\/(?:total-recall|present)\.mjs$/.test(words[i + 1] || '')) i = 2;
   else return false;
   return words[i] === 'fs' && words[i + 1] === 'grep' && Boolean(words[i + 2]);
@@ -257,7 +260,8 @@ export function isComposedOwnerSearch(command, binNames = CLI_BIN_NAMES) {
   const raw = String(command || '').trim();
   if (isOwnerSearch(raw, binNames)) return false;
   const bins = cliNamePattern(binNames);
-  return new RegExp(`^(?:cd[ \\t]+(?:"[^"]*"|'[^']*'|[^\\s;&|\`<>$()]+)[ \\t]*&&[ \\t]*|env[ \\t]+-C[ \\t]+(?:"[^"]*"|'[^']*'|[^\\s;&|\`<>$()]+)[ \\t]+)?${bins} fs grep[ \\t]+\\S`).test(raw);
+  const pathBin = `(?:[^\\s;&|\`<>$()]*\\/)?${bins}`;
+  return new RegExp(`^(?:cd[ \\t]+(?:"[^"]*"|'[^']*'|[^\\s;&|\`<>$()]+)[ \\t]*&&[ \\t]*|env[ \\t]+-C[ \\t]+(?:"[^"]*"|'[^']*'|[^\\s;&|\`<>$()]+)[ \\t]+)?${pathBin} fs grep[ \\t]+\\S`).test(raw);
 }
 
 // The usage the gate prints carries `<text>` and `[paths]` placeholders. They are literal text
@@ -694,7 +698,7 @@ const DISCOVERY = { plugin: /^(library|list)(\s|$)/ };
  */
 export function skillCommands(command) {
   const names = [];
-  const re = /(?:^|[\s;&|(])(?:npx[ \t]+)?(?:total-recall|present|prsnt|\S*bin\/(?:total-recall|present)\.mjs)[ \t]+([a-z][\w-]*)([^;&|\n]*)/g;
+  const re = /(?:^|[\s;&|(])(?:npx[ \t]+)?(?:(?:\S*\/)?(?:total-recall|present|prsnt)|\S*bin\/(?:total-recall|present)\.mjs)[ \t]+([a-z][\w-]*)([^;&|\n]*)/g;
   for (const match of runnableText(command).matchAll(re)) {
     if (/(^|\s)(--help|-h)(\s|$)/.test(match[2]) || DISCOVERY[match[1]]?.test(match[2].trim())) continue;
     names.push(match[1]);
@@ -705,7 +709,7 @@ export function skillCommands(command) {
 const allow = (rule) => ({ decision: 'allow', rule });
 const deny = (rule, reason, fix = ACK_COMMAND) => ({ decision: 'deny', rule, reason, fix });
 
-const GATE_VERB = /(?:^|[\s;&|(])(?:npx[ \t]+)?(?:total-recall|present|prsnt|\S*bin\/(?:total-recall|present)\.mjs)[ \t]+(tr-preflight|preflight|context|compact|recall|rules|help)\b/;
+const GATE_VERB = /(?:^|[\s;&|(])(?:npx[ \t]+)?(?:(?:\S*\/)?(?:total-recall|present|prsnt)|\S*bin\/(?:total-recall|present)\.mjs)[ \t]+(tr-preflight|preflight|context|compact|recall|rules|help|flag|alerts|operator-alerts)\b/;
 /** Say what stays open, from GATE_VERB itself: a message naming fewer verbs hid the `rules` repair path (R-RB1). */
 export const OPEN_COMMANDS = `Until then only these Total Recall commands run, each on its own: ${GATE_VERB.source.match(/\(tr-preflight[^)]*\)/)[0].slice(1, -1).split('|').join(', ')}; \`rules audit|draft|apply|prune\` repairs a failing rules check.`;
 const CD_PREFIX = /^cd[ \t]+[^\s;&|`<>$()]+[ \t]*&&\s*/;

@@ -9,6 +9,8 @@ import { runPluginCommand } from './plugin-runner.mjs';
 import { readSkillPackage } from './skills-registry.mjs';
 import { readPluginRecord } from './plugin-store.mjs';
 import { pluginActivation } from './plugin-state.mjs';
+import { globalBrainDirFor } from './brain-registry.mjs';
+import { stateDir, writeBookkeeping } from './preflight-stamps.mjs';
 import * as optimizer from './skill-optimizer.mjs';
 import { tokenize } from './duplicate-guard.mjs';
 
@@ -48,6 +50,33 @@ export function taskSkillLayers(skills) {
 }
 
 function ownerPlugin(projectRoot, discover = discoverPlugins) {
+  const globalPluginsBase = path.resolve(path.join(globalBrainDirFor(), 'plugins'));
+  if (discover === discoverPlugins) {
+    for (const base of [
+      projectRoot ? path.join(projectRoot, '.agent', 'skills', 'total-recall', 'plugins') : null,
+      globalPluginsBase,
+    ]) {
+      if (!base) continue;
+      for (const candidateName of ['skill-manager', 'tr-plugin-skill-manager', 'present-plugin-skill-manager']) {
+        const dir = path.join(base, candidateName);
+        const mf = path.join(dir, 'plugin.json');
+        try {
+          if (!fs.existsSync(mf)) continue;
+          const manifest = JSON.parse(fs.readFileSync(mf, 'utf8'));
+          if (manifest?.id === 'skill-manager') {
+            return {
+              id: 'skill-manager',
+              dir: fs.realpathSync(dir),
+              brainDir: path.dirname(path.resolve(base)),
+              scope: path.resolve(base) === globalPluginsBase ? 'global' : 'project',
+              manifest,
+              valid: true,
+            };
+          }
+        } catch { /* fall back to full discoverPlugins */ }
+      }
+    }
+  }
   return discover(projectRoot).find(item => item.id === 'skill-manager' && item.valid);
 }
 
@@ -74,9 +103,41 @@ function scopeArgs(skillId, scope, projectRoot) {
 
 export async function readOwnerSkill(skillId, scope, projectRoot = process.cwd(), { discover, run } = {}) {
   if (!isId(skillId) || !isScope(scope)) throw new Error('A valid Skill Manager ID and scope are required');
+  const useCache = !discover && !run;
+  const cacheKey = useCache
+    ? digest(JSON.stringify([skillId, scope, scope === 'repository' ? path.resolve(projectRoot) : 'global'])).slice(0, 20)
+    : null;
+  const cacheFile = cacheKey ? path.join(stateDir(os.homedir()), `owner-skill-v1-${cacheKey}.json`) : null;
+  if (cacheFile) {
+    try {
+      const cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+      const verified = readSelection(cached);
+      if (changedTaskSkills([{
+        skillId: verified.skillId,
+        scope: verified.scope,
+        path: verified.source.path,
+        revision: verified.source.revision,
+        ...(verified.source.view && { view: verified.source.view }),
+      }]).length === 0) {
+        return verified;
+      }
+    } catch { /* miss or changed file SHA-256 -> live export below */ }
+  }
   const data = await runReadOperation(ownerPlugin(projectRoot, discover), 'export', scopeArgs(skillId, scope, projectRoot), projectRoot, run);
   if (data.status !== 'exported' || data.skillId !== skillId || data.scope !== scope) throw new Error('Skill Manager exported a different target');
-  return readSelection(data);
+  const selection = readSelection(data);
+  if (cacheFile) {
+    writeBookkeeping(cacheFile, target => {
+      const tmp = `${target}.${process.pid}.tmp`;
+      try {
+        fs.writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
+        fs.renameSync(tmp, target);
+      } finally {
+        fs.rmSync(tmp, { force: true });
+      }
+    });
+  }
+  return selection;
 }
 
 export async function previewOwnerSkillEdit(target, patch) {

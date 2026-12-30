@@ -25,7 +25,7 @@ export function findRoot(cwd = process.cwd()) {
 }
 
 export const rootKey = (root) => crypto.createHash('sha256').update(root).digest('hex').slice(0, 16);
-export const stateDir = (home) => path.join(home, '.agent', 'tr-preflight');
+export const stateDir = (home = os.homedir()) => path.join(home, '.agent', 'tr-preflight');
 
 /**
  * Stamps and the decision log are bookkeeping: they never decide anything, so a write that

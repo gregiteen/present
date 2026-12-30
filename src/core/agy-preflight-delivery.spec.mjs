@@ -176,4 +176,34 @@ describe('Antigravity fail-closed paged preflight delivery', () => {
     clearAgyDelivery(session, opts);
     expect(readAgyPending(session, opts)).toBeNull();
   });
+
+  it('delivers all remaining parts out-of-order in 1 parallel turn with --parallel and unlocks standing only after every part arrives', () => {
+    const body = Array.from({ length: 340 }, (_, i) => `Parallel rule ${i + 1}: ${'p'.repeat(55)}\n`).join('');
+    const staged = stageAgyAcknowledgment({ root, session, body, result: makeResult(), ...opts });
+    expect(staged.ok).toBe(true);
+    expect(staged.totalParts).toBeGreaterThanOrEqual(3);
+    expect(staged.text).toContain('--parallel');
+
+    // Deliver highest part first (out-of-order) with parallel: true.
+    const lastFirst = deliverAgyPart({ root, session, requestedPart: staged.totalParts, parallel: true, ...opts });
+    expect(lastFirst.ok, lastFirst.problems?.join('; ')).toBe(true);
+    expect(lastFirst.complete).toBe(false);
+    expect(sessionHasStanding(root, session, opts)).toBe(false);
+    expect(checkReceipt(root, opts).ok).toBe(false);
+
+    // Deliver remaining middle parts in reverse order; only the final missing part completes standing.
+    for (let part = staged.totalParts - 1; part >= 2; part--) {
+      const res = deliverAgyPart({ root, session, requestedPart: part, parallel: true, ...opts });
+      expect(res.ok, res.problems?.join('; ')).toBe(true);
+      if (part > 2) {
+        expect(res.complete).toBe(false);
+        expect(sessionHasStanding(root, session, opts)).toBe(false);
+      } else {
+        expect(res.complete).toBe(true);
+        expect(sessionHasStanding(root, session, opts)).toBe(true);
+        expect(checkReceipt(root, opts).ok).toBe(true);
+        expect(readAgyPending(session, opts)).toBeNull();
+      }
+    }
+  });
 });

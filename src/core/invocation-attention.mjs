@@ -14,9 +14,14 @@ export async function invocationAttention({root, session, subagent = false, dele
     standing = sessionHasStanding, scope = contextRuleScope, alerts = collectEmergencyAttention,
     providers = retrievePluginAttention, last = lastAttentionEmission, record = recordAttentionEmission} = {}) {
   if (!session || subagent || delegated) return null;
+  const resolveRootAck = (record) => {
+    if (!record || ['compact', 'clear'].includes(record.voided)) return null;
+    if (record.roots?.[root] && !record.roots[root].voided) return record.roots[root];
+    return !record.voided && record.root === root ? record : null;
+  };
   try {
-    const receipt = ack(session);
-    if (!receipt || receipt.voided || receipt.root !== root || prompt(session) > receipt.at) return null;
+    const receipt = resolveRootAck(ack(session));
+    if (!receipt || prompt(session) > receipt.at) return null;
     const verified = check(root, session);
     if (!verified.ok || !standing(root, session, {limitMs:verified.limitMs})) return null;
     const selected = scope(root);
@@ -43,8 +48,8 @@ export async function invocationAttention({root, session, subagent = false, dele
     if (prior?.ackAt === receipt.at && prior.at > now) return null;
     if (prior?.digest === digest && prior.at <= now && now - prior.at < repeatMs && prior.ackAt === receipt.at) return null;
     // Recheck identity after awaiting an owner; another prompt/ack may supersede this hook.
-    const current = ack(session);
-    if (!current || current.voided || current.root !== root || current.at !== receipt.at || prompt(session) > receipt.at) return null;
+    const current = resolveRootAck(ack(session));
+    if (!current || current.at !== receipt.at || prompt(session) > receipt.at) return null;
     const refreshed = check(root, session);
     if (!refreshed.ok || !standing(root, session, {limitMs:refreshed.limitMs})) return null;
     const currentScope = scope(root);

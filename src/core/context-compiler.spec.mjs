@@ -355,4 +355,62 @@ describe('progressive 3-stage capsule compilation (PR-CAPSULE-PROG-01)', () => {
     expect(stage2.context).toContain('correct-my-assumptions');
     expect(stage2.progressive).toMatchObject({ stage: 2, stagesTotal: 3, nextStage: null });
   });
+
+  it('reuses and appends rules across re-ordered tasks when retainedDelivery.orderIndependent is true', async () => {
+    const ruleAlpha = {
+      type: 'memory', category: 'invariants', status: 'active', slug: 'alpha-rule',
+      title: 'Alpha Rule', body: 'Alpha operative constraint on widget alpha.',
+    };
+    const ruleBeta = {
+      type: 'memory', category: 'invariants', status: 'active', slug: 'beta-rule',
+      title: 'Beta Rule', body: 'Beta operative constraint on gadget beta.',
+    };
+    const ruleGamma = {
+      type: 'memory', category: 'invariants', status: 'active', slug: 'gamma-rule',
+      title: 'Gamma Rule', body: 'Gamma operative constraint on module gamma.',
+    };
+
+    const first = await compileContext({
+      query: 'widget alpha',
+      nodes: [ruleAlpha, ruleBeta],
+      actions: ['read', 'edit'],
+      projectRoot: '/project',
+      semantic: false,
+      includeInstructionDelivery: true,
+      deliverySession: 's-delta',
+    });
+    const retained = {
+      ...first.instructionDelivery,
+      instructions: first.instructionDelivery.instructions.map(({ id, revision }) => ({ id, revision })),
+      orderIndependent: true,
+    };
+
+    // Re-ordered lexical scoring ('gadget beta') still hits reuse with 0 delta items!
+    const second = await compileContext({
+      query: 'gadget beta',
+      nodes: [ruleAlpha, ruleBeta],
+      actions: ['read', 'edit'],
+      projectRoot: '/project',
+      semantic: false,
+      profile: 'delta',
+      retainedDelivery: retained,
+      deliverySession: 's-delta',
+    });
+    expect(second.deltaDelivery).toMatchObject({ mode: 'reuse', delta_count: 0, retained_count: 2 });
+
+    // Adding a third rule ('gamma-rule') hits append with delta_count === 1 even when order shifts.
+    const third = await compileContext({
+      query: 'module gamma and gadget beta',
+      nodes: [ruleAlpha, ruleBeta, ruleGamma],
+      actions: ['read', 'edit'],
+      projectRoot: '/project',
+      semantic: false,
+      profile: 'delta',
+      retainedDelivery: retained,
+      deliverySession: 's-delta',
+    });
+    expect(third.deltaDelivery).toMatchObject({ mode: 'append', delta_count: 1, retained_count: 2 });
+    expect(third.deltaDelivery.text).toContain('Gamma operative constraint');
+    expect(third.deltaDelivery.text).not.toContain('Alpha operative constraint');
+  });
 });

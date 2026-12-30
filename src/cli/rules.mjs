@@ -7,7 +7,7 @@ import { mergeGlobalRuleNodes } from '../core/surface.mjs';
 import { isBrainEnabled, listLocalBrains, findLocalBrain } from '../core/brain-registry.mjs';
 import { conciseCoverage, runConciseRules } from '../core/rule-concise.mjs';
 import { pendingRuleMergePairs, queueRuleMergeReview, ruleMergeReviewStatus, ruleVectors } from '../core/rule-merge-review.mjs';
-import { queueRuleApplicabilityReview, ruleApplicabilityStatus } from '../core/rule-applicability-review.mjs';
+import { queueRuleApplicabilityReview, reviewRuleApplicabilityBatch, ruleApplicabilityStatus } from '../core/rule-applicability-review.mjs';
 import {
   CONTEXT_ACTIONS, RULE_CATEGORIES, curatedRules, selectRules, ruleFingerprint, curationMatches, estimateTokens, ruleAppliesToRepo, originalRuleText, renderRule, currentConciseReview,
 } from '../core/context-policy.mjs';
@@ -206,10 +206,21 @@ async function audit(args) {
 }
 
 /** The policy a reviewed applicability report would give, and what a read task would then load. Writes no rule and no policy. */
-function propose(flags) {
+async function propose(flags) {
   const state = loadState();
   const active = [...state.ids.values()];
   const task = queueRuleApplicabilityReview({ brainDir: state.own, ...(state.global && { globalDir: state.global }), projectRoot: state.projectRoot });
+  if (flags.run) {
+    const { callReviewModel } = await import('../core/review-model.mjs');
+    const reason = (prompt, system) => callReviewModel(prompt, system);
+    let safety = 0;
+    while (safety < 15) {
+      safety += 1;
+      const batchRes = await reviewRuleApplicabilityBatch(state.own, active, { reason });
+      console.error(`Reviewed applicability: ${batchRes.reviewed}/${batchRes.total} rules`);
+      if (batchRes.reviewed >= batchRes.total) break;
+    }
+  }
   const review = ruleApplicabilityStatus(state.own, active);
   const rules = Object.fromEntries(Object.entries(review.rules).map(([id, entry]) => [id, { source_hash: entry.source_hash, actions: entry.actions, title: entry.title }]));
   // Preview what apply would store: the current policy entries with the proposal merged over them.
@@ -226,7 +237,7 @@ function propose(flags) {
   console.error(flags.out ? `Review ${flags.out}, then: total-recall rules apply ${flags.out} --dry-run` : 'Add --out <file> to save the proposal for review.');
 }
 
-function draft(args) {
+async function draft(args) {
   const { flags } = parseFlags(args, ['actions', 'out']);
   if (flags.propose) {
     if (flags.all || flags.actions) throw new Error('Use rules draft --propose without --all or --actions');

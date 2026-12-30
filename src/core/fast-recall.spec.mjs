@@ -65,4 +65,25 @@ describe('fast-recall', () => {
     buildLocalSearchIndex([{ slug: 'escape', body: 'private', _filePath: link }], { derivedDir, vaultDir });
     expect(fastSearch('escape', { derivedDir, vaultDir })).toHaveLength(0);
   });
+
+  it('recovers high-IDF partial-term matches for multi-word queries when partialFallback is enabled', async () => {
+    const { buildLocalSearchIndex } = await import('./fast-recall.mjs');
+    const vaultDir = path.join(derivedDir, 'partial-vault');
+    fs.mkdirSync(path.join(vaultDir, 'facts'), { recursive: true });
+    const f1 = path.join(vaultDir, 'facts', 'agy-truncation.md');
+    const f2 = path.join(vaultDir, 'facts', 'unrelated-note.md');
+    fs.writeFileSync(f1, '---\ntype: memory\nslug: agy-truncation\ncategory: facts\nstatus: active\n---\nAntigravity run_command truncates output above 10KB.');
+    fs.writeFileSync(f2, '---\ntype: memory\nslug: unrelated-note\ncategory: facts\nstatus: active\n---\nUnrelated kitchen sink notes.');
+    buildLocalSearchIndex([
+      { slug: 'agy-truncation', category: 'facts', status: 'active', body: 'Antigravity run_command truncates output above 10KB.', _filePath: f1 },
+      { slug: 'unrelated-note', category: 'facts', status: 'active', body: 'Unrelated kitchen sink notes.', _filePath: f2 },
+    ], { derivedDir, vaultDir });
+
+    // Strict boolean AND without partialFallback returns 0 because "paging" is absent from the doc.
+    expect(fastSearch('antigravity truncation paging threshold', { derivedDir, vaultDir, fullText: true, stem: true })).toHaveLength(0);
+    // With partialFallback: true, IDF partial matching surfaces agy-truncation cleanly!
+    const recovered = fastSearch('antigravity truncation paging threshold', { derivedDir, vaultDir, fullText: true, stem: true, partialFallback: true });
+    expect(recovered).toHaveLength(1);
+    expect(recovered[0].slug).toBe('agy-truncation');
+  });
 });

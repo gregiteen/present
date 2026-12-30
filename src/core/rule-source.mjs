@@ -1,12 +1,13 @@
 /** Read-only effective rule revision shared by capsule compilation and gates. */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { detectProjectBrain } from './brain-locate.mjs';
 import { globalBrainDirFor, isBrainEnabled, readBrainToggles } from './brain-registry.mjs';
 import { conciseSourceHash, curatedRules, renderRule, RULE_CATEGORIES, ruleRoutes, selectRules, selectSkillRules } from './context-policy.mjs';
 import { loadNodes } from './vault.mjs';
-import { findRoot } from './preflight-stamps.mjs';
+import { findRoot, rootKey, stateDir, writeBookkeeping } from './preflight-stamps.mjs';
 
 export function contextRuleScope(root, { layer = 'auto', project = detectProjectBrain(root), globalDir = globalBrainDirFor() } = {}) {
   // Standing is an authorization decision: unreadable or malformed toggle metadata
@@ -76,20 +77,23 @@ export function ruleSourceRevision(scope, nodes, contributions, now = Date.now()
  */
 export function currentRuleSet(root, { now = Date.now(), actions = [], skills = [], routedSkills = [] } = {}) {
   try {
+    const normalizedActions = Array.isArray(actions)
+      ? actions.map(a => String(a || '').trim().toLowerCase()).filter(Boolean)
+      : (typeof actions === 'string' ? actions.split(',').map(a => a.trim().toLowerCase()).filter(Boolean) : []);
     const scope = contextRuleScope(root);
     const read = dir => dir ? loadNodes(path.join(dir, 'memory-vault')) : [];
     const nodes = scope.own ? mergeGlobalRuleNodes(read(scope.own), read(scope.global)) : read(scope.global).map(node => ({ ...node, _layer: 'global' }));
     const curated = curatedRules(nodes, now);
-    const options = { projectRoot: scope.projectRoot, globalScope: scope.globalScope, now, ...(actions.length ? { actions } : {}) };
+    const options = { projectRoot: scope.projectRoot, globalScope: scope.globalScope, now, ...(normalizedActions.length ? { actions: normalizedActions } : {}) };
     const general = selectRules(curated, options);
     // Match compileContext exactly: with actions the capsule adds the routed skills (git on
     // edit/test/publish, code-quality on test/build/publish) and task skills; without actions the
     // full skill-routed set (the old behaviour). Delivery and verification must see one set.
-    const actionSet = new Set((Array.isArray(actions) ? actions : []).map(a => String(a || '').trim().toLowerCase()));
+    const actionSet = new Set(normalizedActions);
     const autoRouted = new Set(routedSkills);
     if (actionSet.has('edit') || actionSet.has('test') || actionSet.has('publish')) autoRouted.add('git');
     if (actionSet.has('test') || actionSet.has('build') || actionSet.has('publish')) autoRouted.add('code-quality');
-    const held = actions.length
+    const held = normalizedActions.length
       ? selectSkillRules(curated, [...skills, ...autoRouted], options)
       : selectSkillRules(curated, curated.flatMap(ruleRoutes), options);
     const legacy = legacyRuleContributions(scope.legacySkillsDir);
@@ -122,11 +126,80 @@ export function currentRuleSet(root, { now = Date.now(), actions = [], skills = 
   } catch { return { rules: null, all: null, generations: null, revision: null }; }
 }
 
+const RULE_REV_DIRS = ['invariants', 'preferences', 'anti-patterns', 'decisions', 'corrections'];
+
+function ruleVaultStatFingerprint(brainDir) {
+  if (!brainDir) return 'none';
+  const vault = path.join(brainDir, 'memory-vault');
+  const entries = [];
+  for (const sub of RULE_REV_DIRS) {
+    const dir = path.join(vault, sub);
+    let names;
+    try { names = fs.readdirSync(dir).sort(); } catch { continue; }
+    for (const name of names) {
+      if (!name.endsWith('.md')) continue;
+      try {
+        const st = fs.statSync(path.join(dir, name), { bigint: true });
+        entries.push(`${sub}/${name}:${st.ino}:${st.ctimeNs}:${st.mtimeNs}:${st.size}`);
+      } catch { entries.push(`${sub}/${name}:missing`); }
+    }
+  }
+  // Policy curation node can also live at vault root or custom subfolder if tagged context:policy;
+  // include memory-vault top-level mtime so folder additions/removals invalidate immediately.
+  try {
+    const vst = fs.statSync(vault, { bigint: true });
+    entries.push(`__vault__:${vst.ino}:${vst.mtimeNs}`);
+  } catch { /* no vault dir */ }
+  return crypto.createHash('sha256').update(entries.join('\n')).digest('hex');
+}
+
+function legacySkillsStatFingerprint(legacySkillsDir) {
+  if (!legacySkillsDir) return 'none';
+  const rulesDir = path.join(legacySkillsDir, 'total-recall', 'rules');
+  const entries = [];
+  for (const leg of ['invariants', 'preferences', 'corrections']) {
+    const lf = path.join(rulesDir, `${leg}.md`);
+    try {
+      const lst = fs.statSync(lf, { bigint: true });
+      entries.push(`legacy/${leg}:${lst.ino}:${lst.ctimeNs}:${lst.mtimeNs}:${lst.size}`);
+    } catch { /* absent */ }
+  }
+  return crypto.createHash('sha256').update(entries.join('\n')).digest('hex');
+}
+
 export function currentRuleRevision(root) {
   try {
     const scope = contextRuleScope(root);
+    const cacheKey = rootKey(scope.projectRoot || root);
+    const fingerprint = crypto.createHash('sha256').update(JSON.stringify([
+      scope.own,
+      scope.global,
+      scope.projectRoot,
+      scope.globalScope,
+      scope.legacySkillsDir,
+      ruleVaultStatFingerprint(scope.own),
+      ruleVaultStatFingerprint(scope.global),
+      legacySkillsStatFingerprint(scope.legacySkillsDir),
+    ])).digest('hex');
+    const cacheFile = path.join(stateDir(os.homedir()), `rulerev-v1-${cacheKey}.json`);
+    try {
+      const cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+      if (cached?.fingerprint === fingerprint && typeof cached.revision === 'string' && cached.revision.length === 64) {
+        return cached.revision;
+      }
+    } catch { /* cache miss */ }
     const read = dir => dir ? loadNodes(path.join(dir, 'memory-vault')) : [];
     const nodes = scope.own ? mergeGlobalRuleNodes(read(scope.own), read(scope.global)) : read(scope.global).map(node => ({ ...node, _layer: 'global' }));
-    return ruleSourceRevision(scope, nodes, legacyRuleContributions(scope.legacySkillsDir));
+    const revision = ruleSourceRevision(scope, nodes, legacyRuleContributions(scope.legacySkillsDir));
+    writeBookkeeping(cacheFile, target => {
+      const tmp = `${target}.${process.pid}.tmp`;
+      try {
+        fs.writeFileSync(tmp, JSON.stringify({ fingerprint, revision }), { mode: 0o600 });
+        fs.renameSync(tmp, target);
+      } finally {
+        fs.rmSync(tmp, { force: true });
+      }
+    });
+    return revision;
   } catch { return null; }
 }

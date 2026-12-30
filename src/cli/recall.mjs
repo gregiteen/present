@@ -2,8 +2,47 @@ import { resolveAgentDir, resolveBrainDir, parseLayerFlag, getBothBrains } from 
 import path from 'node:path';
 import fs from 'node:fs';
 
+/** Extract a concise query-centered passage (~440 chars) for token-efficient terminal text display. */
+export function excerptRecallBody(body, query, maxChars = 440) {
+  const clean = String(body || '').trim();
+  if (clean.length <= maxChars) return { lines: clean.split('\n'), truncated: false, hiddenLines: 0 };
+  const allLines = clean.split('\n');
+  const qTerms = [...new Set(String(query || '').toLowerCase().match(/[\p{L}\p{N}_-]{3,}/gu) || [])];
+  let bestIdx = 0;
+  let bestHits = -1;
+  for (let idx = 0; idx < allLines.length; idx++) {
+    const low = allLines[idx].toLowerCase();
+    let hits = 0;
+    for (const term of qTerms) if (low.includes(term)) hits += 1;
+    if (hits > bestHits) { bestHits = hits; bestIdx = idx; }
+  }
+  let start = bestHits > 0 ? Math.max(0, bestIdx - 1) : 0;
+  while (start < bestIdx && !allLines[start].trim()) start += 1;
+  const picked = [];
+  let chars = 0;
+  let endIdx = start;
+  for (let idx = start; idx < allLines.length; idx++) {
+    const line = allLines[idx];
+    if (!picked.length && !line.trim() && idx < allLines.length - 1) { start = idx + 1; continue; }
+    if (picked.length > 0 && chars + line.length > maxChars) break;
+    picked.push(line.length > maxChars ? `${line.slice(0, maxChars - 1)}…` : line);
+    chars += line.length + 1;
+    endIdx = idx + 1;
+  }
+  const hidden = Math.max(0, allLines.length - picked.length);
+  return {
+    lines: [
+      ...(start > 0 ? [`… (${start} earlier lines omitted)`] : []),
+      ...picked,
+      ...(endIdx < allLines.length ? [`… (+${allLines.length - endIdx} lines; pass --full for complete body)`] : []),
+    ],
+    truncated: hidden > 0,
+    hiddenLines: hidden,
+  };
+}
+
 /** One brain search shared by recall and paired evaluation. Does not record access. */
-export async function searchRecallBrain(query, { semantic = false, forceFast = false, field = false, ...options } = {}) {
+export async function searchRecallBrain(query, { semantic = false, autoSemanticFallback = false, forceFast = false, field = false, partialFallback = false, ...options } = {}) {
   let rankResults = null;
   if (field) {
     const { loadField, rankWithField } = await import('../core/vector-field.mjs');
@@ -12,8 +51,16 @@ export async function searchRecallBrain(query, { semantic = false, forceFast = f
     rankResults = results => rankWithField(results, { field: compiled, derivedDir: options.derivedDir });
   }
   const { fastSearch } = await import('../core/fast-recall.mjs');
-  const fastResults = fastSearch(query, { ...options, fullText: !forceFast, stem: !forceFast && options.stem === true, rankResults });
-  if (!semantic || fastResults.some(result => (result.base_score ?? result.score) === 1) || forceFast) return fastResults;
+  const fastResults = fastSearch(query, { ...options, fullText: !forceFast, stem: !forceFast && options.stem === true, partialFallback: !forceFast && partialFallback, rankResults });
+  const hasVectorSidecar = autoSemanticFallback && options.derivedDir && (
+    fs.existsSync(path.join(options.derivedDir, 'embeddings-f64-v1.bin')) ||
+    fs.existsSync(path.join(options.derivedDir, 'embeddings.json'))
+  );
+  const shouldEnrichSemantically = !forceFast && (
+    (semantic && !fastResults.some(result => (result.base_score ?? result.score) === 1)) ||
+    (hasVectorSidecar && fastResults.length === 0)
+  );
+  if (!shouldEnrichSemantically) return fastResults;
   const { semanticSearch } = await import('../core/search.mjs');
   return semanticSearch(query, { ...options, rankResults });
 }
@@ -26,7 +73,8 @@ function printHelp() {
   Alias: total-recall search "<query>" [options]
 
   Options:
-    --top-k, -k <number>       Number of results to return (default: 5, max: 20)
+    --top-k, -k, --limit <n>   Number of results to return (default: 5, max: 20)
+    --full                     Print complete multi-page Markdown bodies in text mode (default: concise matched passage)
     --no-sessions, -ns         Exclude session chunk results, search vault only
     --format, -f <type>        Output format: 'text' (default) or 'json'
     --category, -cat <name>    Filter results by SSSS category
@@ -102,6 +150,8 @@ export default async function recall(args) {
   let priority = null;
   let forceFast = false;
   let semantic = false;
+  let explicitLocal = false;
+  let fullBody = false;
   let timings = false;
   let field = false;
   const namedBrains = [];
@@ -109,12 +159,14 @@ export default async function recall(args) {
 
   for (let i = 1; i < remainingArgs.length; i++) {
     const arg = remainingArgs[i];
-    if (arg === '--top-k' || arg === '-k') {
+    if (arg === '--top-k' || arg === '-k' || arg === '--limit' || arg === '-n') {
       const val = parseInt(remainingArgs[i + 1], 10);
       if (!isNaN(val)) {
         top_k = val;
         i++;
       }
+    } else if (arg === '--full') {
+      fullBody = true;
     } else if (arg === '--no-sessions' || arg === '-ns') {
       includeSessions = false;
     } else if (arg === '--format' || arg === '-f') {
@@ -160,6 +212,7 @@ export default async function recall(args) {
       semantic = true;
     } else if (arg === '--local') {
       semantic = false;
+      explicitLocal = true;
     } else if (arg === '--timings') {
       timings = true;
     } else if (arg === '--field') {
@@ -262,7 +315,12 @@ export default async function recall(args) {
           modality,
           importance,
           priority,
-          forceFast, semantic: semantic && target.home, field, stem: true,
+          forceFast,
+          semantic: semantic && target.home,
+          autoSemanticFallback: !explicitLocal && target.home,
+          partialFallback: true,
+          field,
+          stem: true,
           includeSessions: includeSessions && target.home && target.label !== 'global',
         });
         if (timings) console.error(JSON.stringify({ brain: target.label, ...results.stats }));
@@ -397,7 +455,9 @@ export default async function recall(args) {
         }
         if (match.body) {
           console.log(`      Body:`);
-          const bodyLines = match.body.trim().split('\n');
+          const bodyLines = fullBody
+            ? match.body.trim().split('\n')
+            : excerptRecallBody(match.body, query).lines;
           for (const line of bodyLines) {
             console.log(`        │ ${line}`);
           }
