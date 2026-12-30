@@ -258,6 +258,19 @@ describe('decide: delegated browser tools (PR-HARNESS-01)', () => {
       expect(decide({ tool, path: 'a' }, unacked()).decision, tool).toBe('deny');
     }
   });
+  it('keeps read open under receipt:session and receipt:prompt so agents can inspect files', () => {
+    expect(decide({ tool: 'read', path: '/repo/README.md', cwd: '/repo' }, unacked())).toEqual({ decision: 'allow', rule: 'receipt:fresh' });
+    expect(decide({ tool: 'read', path: '/repo/README.md', cwd: '/repo' }, fresh({ sessionAcknowledged: () => false, sessionLapsed: () => false }))).toEqual({ decision: 'allow', rule: 'receipt:fresh' });
+    expect(decide({ tool: 'read', path: '/repo/README.md', cwd: '/repo' }, fresh({ promptPending: () => true }))).toEqual({ decision: 'allow', rule: 'receipt:fresh' });
+  });
+  it('passes active brand binNames into arrival, skill-rules, and cli-first checks', () => {
+    const brand = { cliCommand: 'customcli', id: 'customcli', displayName: 'CustomCLI', override: true };
+    const arrival = () => ({ brain: '/other', use: 'cd /other && customcli context "x"', told: true });
+    expect(decide({ tool: 'shell', command: 'customcli status' }, fresh({ brand, arrival })).decision).toBe('allow');
+    const skillRules = () => ({ skill: 'demo', count: 1, command: false, use: 'customcli context --skill demo' });
+    expect(decide({ tool: 'shell', command: 'customcli status' }, fresh({ brand, skillRules })).decision).toBe('allow');
+    expect(decide({ tool: 'shell', command: 'customcli code-quality run' }, fresh({ brand })).decision).toBe('allow');
+  });
   it('admits source-checkout node bin/total-recall.mjs fs grep as an owner search', () => {
     const consulted = fresh({ recentConsult: () => true });
     expect(decide({ tool: 'shell', command: 'node /repo/bin/total-recall.mjs fs grep "foo" src' }, consulted).decision).toBe('allow');

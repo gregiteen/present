@@ -1001,7 +1001,8 @@ describe('an agent is not bound to one repo', () => {
       ackIn(first, 'prompted');
       expect(gate(first, { ...WORK, session_id: 'prompted' }).code).toBe(0);
       expect(remind(first, { session_id: 'prompted' })).toContain('tr-preflight --ack');
-      for (const call of [WORK, READ, { tool: 'shell', command: 'ls' }]) {
+      expect(gate(first, { ...READ, session_id: 'prompted' }).code).toBe(0);
+      for (const call of [WORK, { tool: 'shell', command: 'ls' }]) {
         const denied = gate(first, { ...call, session_id: 'prompted' });
         expect(denied.code, JSON.stringify(call)).toBe(2);
         expect(denied.answer.rule).toBe('receipt:prompt');

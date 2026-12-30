@@ -1011,7 +1011,7 @@ export function decide(call, deps) {
       return deny('receipt', `TR-PREFLIGHT gate: ${receipt.problems[0] || 'check failed'} (directory: ${call.cwd || 'unknown'}).${staleness(receipt)} `
         + `No work may start until it passes. ${OPEN_COMMANDS} ${nextStep(call, deps)}`, ackCommandFor({ ...deps, brand: activeBrand }) || activeAckCommand);
     }
-    if (!delegated && deps.sessionAcknowledged && !deps.sessionAcknowledged(receipt)) {
+    if (!delegated && tool !== 'read' && deps.sessionAcknowledged && !deps.sessionAcknowledged(receipt)) {
       const lapsed = deps.sessionLapsed ? deps.sessionLapsed(receipt) : false;
       const state = lapsed === 'compacted'
         ? `this session was compacted or cleared, so it no longer has the rules it acknowledged (directory: ${call.cwd || 'unknown'}).`
@@ -1022,7 +1022,7 @@ export function decide(call, deps) {
         : `this session has not acknowledged (directory: ${call.cwd || 'unknown'}). A receipt from another agent does not count.`;
       return deny('receipt:session', `TR-PREFLIGHT gate: ${state} ${nextStep(call, deps)}`, ackCommandFor(deps));
     }
-    if (!delegated && deps.promptPending && deps.promptPending()) {
+    if (!delegated && tool !== 'read' && deps.promptPending && deps.promptPending()) {
       return deny('receipt:prompt', `TR-PREFLIGHT gate: the user sent a new instruction after this session's acknowledgement, which was for earlier work (directory: ${call.cwd || 'unknown'}). Acknowledge for the new task before any tool call. ${nextStep(call, deps)}`, ackCommandFor(deps));
     }
     const trackedSearch = tool === 'shell' && isTrackedSearch(call.command, binNames);
@@ -1043,7 +1043,7 @@ export function decide(call, deps) {
     const notes = [];
     const arrival = deps.arrival ? deps.arrival() : null;
     if (arrival) {
-      const open = READ_LIKE_CLASSES.includes(tool) || (tool === 'shell' && isPlainTotalRecall(call.command));
+      const open = READ_LIKE_CLASSES.includes(tool) || (tool === 'shell' && isPlainTotalRecall(call.command, binNames));
       if (!open) {
         return deny('arrival', `TR-PREFLIGHT gate: this session is working under the brain at ${arrival.brain}, which has its own rules and skills, and it has not received them. Run this on its own, with nothing piped, chained or redirected, and read everything it prints: ${arrival.use} An acknowledgement made there clears it too.`, arrival.use);
       }
@@ -1054,7 +1054,7 @@ export function decide(call, deps) {
     // Rules held for a skill are owed before its commands run, and once its file was read (R-RB10).
     const due = deps.skillRules ? deps.skillRules(tool === 'shell' ? skillCommands(call.command) : []) : null;
     if (due) {
-      const open = !due.command && (READ_LIKE_CLASSES.includes(tool) || (tool === 'shell' && isPlainTotalRecall(call.command)));
+      const open = !due.command && (READ_LIKE_CLASSES.includes(tool) || (tool === 'shell' && isPlainTotalRecall(call.command, binNames)));
       if (!open) {
         return deny(`skill-rules:${due.skill}`, `TR-PREFLIGHT gate: the ${due.skill} skill holds ${due.count} rule${due.count === 1 ? '' : 's'} this session has not received. `
           + `${due.command ? `\`total-recall ${due.skill}\` commands stay` : 'This session loaded that skill, so working tools stay'} denied until it has. `
@@ -1158,8 +1158,8 @@ function inlineInterpreters(text) {
 }
 
 
-function cliFirstDenial(command) {
-  if (isPlainTotalRecall(command)) return null;
+function cliFirstDenial(command, binNames = CLI_BIN_NAMES) {
+  if (isPlainTotalRecall(command, binNames)) return null;
   const inline = inlineInterpreters(command);
   if (inline) {
     return deny(
@@ -1218,7 +1218,7 @@ function cliFirstDenial(command) {
         if (result) notes.push(result);
       }
       if (!notes.some((n) => n.name?.startsWith('owned:'))) {
-        const cliFirst = cliFirstDenial(call.command);
+        const cliFirst = cliFirstDenial(call.command, binNames);
         if (cliFirst) return cliFirst;
       }
       // Long owner runs (gates, tests) must not block the agent: steer a foreground run to the
