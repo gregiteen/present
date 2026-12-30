@@ -16,11 +16,21 @@ export function skillWritePaths(call, payload) {
 /** Ask the owner for a synchronous gate verdict before the native adapter emits its response. */
 export async function skillWriteDecision(paths, projectRoot) {
   if (!paths.length) return null;
-  const fix = 'total-recall skill-manager --help';
+  const fix = 'present skill-manager --help';
   try {
     const { getPlugin } = await import('./plugin-loader.mjs');
     const plugin = getPlugin('skill-manager', projectRoot);
-    if (!plugin?.manifest.runtime?.modules?.['write-guard']) return null;
+    if (!plugin?.manifest.runtime?.modules?.['write-guard']) {
+      const skillTarget = paths.find(target => /(?:^|\/)SKILL\.md$/i.test(String(target || '').replace(/\\/g, '/')));
+      if (skillTarget) {
+        return {
+          allow: false,
+          message: `Direct edits to ${path.basename(skillTarget)} are blocked: Skill Manager's write-guard module is not declared or loaded. Use \`present skill-manager\` instead of editing SKILL.md directly.`,
+          commands: { export: fix },
+        };
+      }
+      return null;
+    }
     const { loadPluginModule } = await import('./plugin-runtime.mjs');
     const { checkWrite } = await loadPluginModule('skill-manager', 'write-guard', { projectRoot });
     for (const target of paths) {
