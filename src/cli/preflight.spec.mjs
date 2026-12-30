@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { setBrainEnabled } from '../core/brain-registry.mjs';
 import { SKILLS, acknowledge, findRoot, lastCapsuleDelivery, lastSessionAck, markSessionAck, pendingRoot, recordCapsuleDelivery, recordSkillRuleDelivery, sessionKey, skillRuleState, takeCaller, touchProjectDocs, touchProjectManager, writeSkillRuleIndex } from '../core/preflight-receipt.mjs';
-import { callDirectory, normalizeNativeCall } from './preflight.mjs';
+import { callDirectory, installedPluginCapabilitiesLines, normalizeNativeCall } from './preflight.mjs';
 import { callerStorePath } from '../core/preflight-caller-store.mjs';
 
 // These run the real entry point in a child process, the way every hook does.
@@ -306,6 +306,25 @@ describe('total-recall preflight check and the tr-preflight alias', () => {
     expect(r.code).toBe(0);
     expect(r.out).toMatch(/Usage: total-recall preflight/);
     expect(r.out).not.toMatch(/Installed preflight gate/);
+  });
+
+  it('installedPluginCapabilitiesLines emits compact id + 1-line capability descriptions without subcommand inventories', () => {
+    const tmpPlugins = fs.mkdtempSync(path.join(os.tmpdir(), 'tr-pf-plugins-'));
+    try {
+      const p1 = path.join(tmpPlugins, 'alpha');
+      fs.mkdirSync(p1, { recursive: true });
+      fs.writeFileSync(path.join(p1, 'plugin.json'), JSON.stringify({
+        id: 'alpha',
+        description: 'Manage cloud deployments and health checks',
+        cli: { commands: [{ name: 'deploy-secret-subcmd', description: 'should never appear' }] },
+      }));
+      const lines = installedPluginCapabilitiesLines(tmpPlugins);
+      expect(lines[0]).toContain('Installed plugins (1)');
+      expect(lines[1]).toBe('    - alpha: Manage cloud deployments and health checks');
+      expect(lines.join('\n')).not.toContain('deploy-secret-subcmd');
+    } finally {
+      fs.rmSync(tmpPlugins, { recursive: true, force: true });
+    }
   });
 
   it('installs adapter with dry-run or rejects unknown harness', () => {

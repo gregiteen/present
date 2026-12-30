@@ -178,6 +178,37 @@ export async function taskCommands(task, { limit = 6, timeoutMs = 4000, query, p
 
 const CORE_CLI_REFERENCE = '  Core CLI & Action Classes: every plugin has a CLI — run `present help "<what do I say to ...>"` for instant semantic match, `present help` for all action classes, or `present plugin list`.';
 
+/** Compact capability summary of installed plugins (id + 1-line description, never full CLI command lists). */
+export function installedPluginCapabilitiesLines(pluginsDir = null) {
+  try {
+    const dir = pluginsDir || path.join(globalBrainDirFor(), 'plugins');
+    if (!fs.existsSync(dir)) return [];
+    const entries = [];
+    for (const name of fs.readdirSync(dir).sort()) {
+      if (!name || name.startsWith('.')) continue;
+      const manifestPath = path.join(dir, name, 'plugin.json');
+      if (!fs.existsSync(manifestPath)) continue;
+      try {
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        const id = String(manifest.id || name).trim();
+        const rawDesc = String(manifest.description || manifest.name || '').replace(/\s+/g, ' ').trim();
+        const shortDesc = rawDesc.length > 96 ? `${rawDesc.slice(0, 93)}...` : rawDesc;
+        entries.push({ id, desc: shortDesc });
+      } catch {
+        entries.push({ id: name, desc: '' });
+      }
+    }
+    if (!entries.length) return [];
+    const lines = [`  Installed plugins (${entries.length}) — capabilities (run \`present <plugin> --help\` for commands; never dump full CLI list):`];
+    for (const e of entries) {
+      lines.push(e.desc ? `    - ${e.id}: ${e.desc}` : `    - ${e.id}`);
+    }
+    return lines;
+  } catch {
+    return [];
+  }
+}
+
 export function openwikiStatusLine(root) {
   if (!root) return null;
   try {
@@ -200,6 +231,7 @@ export function openwikiStatusLine(root) {
 
 function formatTaskCommands(commands, root = null) {
   const lines = [CORE_CLI_REFERENCE];
+  lines.push(...installedPluginCapabilitiesLines());
   const wikiLine = openwikiStatusLine(root);
   if (wikiLine) lines.push(wikiLine);
   if (!commands.length) return lines;
