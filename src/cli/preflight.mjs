@@ -5,6 +5,7 @@ import path from 'node:path';
 import tty from 'node:tty';
 import { readStdinSync } from '../core/stdin-sync.mjs';
 import { skillWritePaths, skillWriteDecision } from '../core/skill-write-gate.mjs';
+import { projectEditReviewDecision } from '../core/project-edit-review-gate.mjs';
 import { ensureDependencies, MAX_INSTALL_TIMEOUT_MS } from '../core/ensure-dependencies.mjs';
 import { currentRuleRevision, currentRuleSet } from '../core/rule-source.mjs';
 import { isHumanPrompt } from '../core/lesson-sessions.mjs';
@@ -672,7 +673,8 @@ async function gate(args) {
           : `No gate adapter for harness "${harness}": the meta-harness plugin could not load (${failures.join('; ')}).`;
         if (!native) return deny('gate-error', `${cause} The gate fails closed.`);
         const skillWrite = await skillWriteDecision(skillWritePaths(native, call), native.cwd);
-        const answer = evaluate(native, { harness, ...identity, skillWrite });
+        const editReview = await projectEditReviewDecision(native, call, identity.session);
+        const answer = evaluate(native, { harness, ...identity, skillWrite, editReview });
         if (answer.decision === 'allow') {
           if (answer.warning) process.stderr.write(`${answer.warning}\n`);
           process.exitCode = 0;
@@ -689,9 +691,10 @@ async function gate(args) {
       // adapter hands back its own reading through `decideWith`, so refine the call there.
       if (parsed && typeof parsed === 'object' && directory) parsed.cwd = directory;
       const skillWrite = await skillWriteDecision(skillWritePaths(parsed, call), parsed?.cwd);
+      const editReview = await projectEditReviewDecision(parsed, call, identity.session);
       let last = null;
       const decideWith = (c) => {
-        last = evaluate(directory && c && typeof c === 'object' ? { ...c, cwd: directory } : c, { harness, ...identity, skillWrite, readablePaths: adapter.readablePaths });
+        last = evaluate(directory && c && typeof c === 'object' ? { ...c, cwd: directory } : c, { harness, ...identity, skillWrite, editReview, readablePaths: adapter.readablePaths });
         return last;
       };
       const out = await adapter.run({ stdin: call, decideWith });
@@ -704,7 +707,8 @@ async function gate(args) {
       return;
     }
     const skillWrite = await skillWriteDecision(skillWritePaths(call, call), typeof call.cwd === 'string' ? call.cwd : undefined);
-    const answer = evaluate(call, { payload: call, harness: 'generic', skillWrite, session: sessionOf(call), subagent: isSubagentPayload(call), nativeTool: nativeToolOf(call), loadedSkill: skillOfPayload(call) });
+    const editReview = await projectEditReviewDecision(call, call, sessionOf(call));
+    const answer = evaluate(call, { payload: call, harness: 'generic', skillWrite, editReview, session: sessionOf(call), subagent: isSubagentPayload(call), nativeTool: nativeToolOf(call), loadedSkill: skillOfPayload(call) });
     process.stdout.write(`${JSON.stringify(answer)}\n`);
     if (answer.decision === 'allow') process.exitCode = 0;
     else explain(answer.reason, answer.fix || ACK_COMMAND);
@@ -1039,7 +1043,7 @@ export function metaharnessPaused(command) {
   };
 }
 
-function judge(call, { payload, harness, readablePaths, session = null, subagent = false, nativeTool = null, loadedSkill = null, skillWrite = null, nativeToolUseId } = {}) {
+function judge(call, { payload, harness, readablePaths, session = null, subagent = false, nativeTool = null, loadedSkill = null, skillWrite = null, editReview = null, nativeToolUseId } = {}) {
   const broken = gatePackageBroken();
   if (broken) return whenGateFails(call, new Error(broken));
   // The command may change directory before it runs (`cd <repo> && total-recall ...`), and the CLI
@@ -1082,7 +1086,7 @@ function judge(call, { payload, harness, readablePaths, session = null, subagent
   let arrivedAt = null;
   let layers;
   const agyPending = session && !delegated ? readAgyPending(session) : null;
-  const decision = decide(call, {
+  let decision = decide(call, {
     metaharnessPaused,
     readablePaths,
     skillWrite,
@@ -1195,6 +1199,15 @@ function judge(call, { payload, harness, readablePaths, session = null, subagent
       return null;
     },
   });
+  // Preserve the original preflight denial and repair ordering. Only a native
+  // write that passed the base gate may require the additional owner verdict.
+  if (decision.decision === 'allow' && call?.tool === 'write' && editReview) {
+    const actual = skillWritePaths(call, payload).sort();
+    const reviewed = [...editReview.targets].sort();
+    if (editReview.allowed !== true || JSON.stringify(actual) !== JSON.stringify(reviewed)) {
+      decision = {decision:'deny',rule:'project-manager:edit-review',reason:editReview.reason || 'Native write targets changed after review.',fix:'present project-manager edit-review --help'};
+    }
+  }
   // Caller identity is admission, not optional bookkeeping. An allowed
   // shell call must not claim a previous session's note if the new write fails.
   try {
