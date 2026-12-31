@@ -35,6 +35,7 @@ import { writeVfsDocument, patchVfsDocument, deleteVfsDocument, appendVfsEvent }
 import { findVfsDocumentByPath } from './vfs-documents.mjs';
 import { readActivationRecord, projectActivationOverride, pluginActivation } from './plugin-state.mjs';
 import { DEFAULT_PLUGIN_IDS, REQUIRED_INSTALLATION_PLUGIN_IDS } from './default-plugins.mjs';
+import { loadOfficialCatalog } from './official-catalog.mjs';
 import { logger } from './logger.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -651,7 +652,7 @@ export function pruneReplacementArchives(archiveDir, { id, keep = 1, apply = tru
   return { archiveDir, kept, removed, stripped, bytesFreed };
 }
 
-function assertReplaceablePlugin(id, dest, installed, { relink = false, reviewedInstalledSha256, reviewedOrigin } = {}) {
+function assertReplaceablePlugin(id, dest, installed, { relink = false, reviewedInstalledSha256, reviewedOrigin, reviewedBundled } = {}) {
   const stat = fs.lstatSync(dest);
   // Only an explicitly requested link replacement may repair a recorded missing
   // target. Never replace a reachable checkout, a mismatched link or an I/O error.
@@ -666,7 +667,14 @@ function assertReplaceablePlugin(id, dest, installed, { relink = false, reviewed
   if (gitMetadata && execFileSync('git', ['-C', dest, 'status', '--porcelain', '--untracked-files=normal'], { timeout: 30_000 }).length) {
     throw new Error(`Plugin '${id}' is a dirty Git checkout and cannot be replaced`);
   }
-  if (reviewedInstalledSha256 !== undefined) {
+  if (reviewedBundled) {
+    if (gitMetadata || !DEFAULT_PLUGIN_IDS.includes(id) || id !== reviewedBundled.id ||
+        installed?.source?.kind !== 'bundled' || installed.source.ref !== id ||
+        installed.sha256 !== reviewedBundled.previousSha256 ||
+        hashPluginDir(dest).sha256 !== reviewedBundled.currentSha256) {
+      throw new Error(`Plugin '${id}' does not match the reviewed bundled receipt and current portable hash`);
+    }
+  } else if (reviewedInstalledSha256 !== undefined) {
     if (gitMetadata) throw new Error(`Plugin '${id}' is a Git checkout, not a reviewed copied installation`);
     if (installed?.source?.kind !== 'git' || installed.source.ref !== reviewedOrigin || !installed.sha256 ||
         hashPluginDir(dest).sha256 !== reviewedInstalledSha256) {
@@ -708,6 +716,26 @@ export async function installPlugin(source, options = {}) {
   source = source.trim();
   const pin = options.commit;
   const reviewedInstalledSha256 = options.reviewedInstalledSha256;
+  const currentBundledHash = options.reviewedBundledSha256;
+  const priorBundledHash = options.expectedBundledSha256;
+  let reviewedBundled = null;
+  if (currentBundledHash !== undefined || priorBundledHash !== undefined) {
+    const validHash = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+    if (!validHash(currentBundledHash) || !validHash(priorBundledHash) ||
+        reviewedInstalledSha256 !== undefined || !options.replace || options.automatic ||
+        options.recompile === false || link || pin === undefined || !isGitSource(source)) {
+      throw new Error('Reviewed bundled migration requires both SHA-256 hashes, --replace, and an exact Git commit; manual copied Git install only');
+    }
+    // Trust only the shipped, independently verified catalog, not a caller-supplied
+    // catalog, manifest or remote URL. Accept exactly its HTTPS origin or .git form.
+    const catalog = loadOfficialCatalog();
+    const matches = catalog.ok && catalog.verified ? catalog.plugins.filter(entry =>
+      entry.bundled && DEFAULT_PLUGIN_IDS.includes(entry.id) && entry.repo &&
+      /^https:\/\/github\.com\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(entry.repo) &&
+      (source === entry.repo || source === entry.repo + '.git')) : [];
+    if (matches.length !== 1) throw new Error('Reviewed bundled migration requires a unique verified canonical bundled owner origin');
+    reviewedBundled = { id: matches[0].id, currentSha256: currentBundledHash, previousSha256: priorBundledHash };
+  }
   if (reviewedInstalledSha256 !== undefined && (typeof reviewedInstalledSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(reviewedInstalledSha256) || !options.replace || options.automatic || link || pin === undefined || !isGitSource(source))) {
     throw new Error('Reviewed replacement requires --replace, an exact Git commit, and one full installed SHA-256; manual copied Git installs only');
   }
@@ -727,6 +755,9 @@ export async function installPlugin(source, options = {}) {
   let verifiedSha = null;
   let staging;
   const stage = (write) => {
+    if (reviewedBundled && manifest.id !== reviewedBundled.id) {
+      throw new Error('Reviewed bundled migration candidate does not match the canonical owner plugin ID');
+    }
     if (expectedPluginId && manifest.id !== expectedPluginId) {
       throw new Error(`Expected plugin '${expectedPluginId}', but the source contains '${manifest.id}'`);
     }
@@ -804,12 +835,16 @@ export async function installPlugin(source, options = {}) {
     let sha256;
     let dependencies = null;
     let archive = null;
+    let reviewedCompilation = null;
     try {
       const previous = readPluginRecord({ id, scope, pluginsDir });
       const exists = Boolean(fs.lstatSync(dest, { throwIfNoEntry: false }));
       if (!options.replace) assertNotInstalled(id, pluginsDir);
       if (reviewedInstalledSha256 !== undefined && (!exists || sourceRecord.kind !== 'git')) throw new Error('Reviewed replacement requires an existing copied Git installation');
-      const replaceOptions = { relink: options.replace === true && link === true && !options.automatic && sourceRecord.kind === 'link', reviewedInstalledSha256, reviewedOrigin: source };
+      if (reviewedBundled && (!exists || sourceRecord.kind !== 'git' || !sourceRecord.pinned)) {
+        throw new Error('Reviewed bundled migration requires an existing copied bundled installation and pinned Git candidate');
+      }
+      const replaceOptions = { relink: options.replace === true && link === true && !options.automatic && sourceRecord.kind === 'link', reviewedInstalledSha256, reviewedOrigin: source, reviewedBundled };
       if (exists) assertReplaceablePlugin(id, dest, previous, replaceOptions);
       if (exists && reviewedInstalledSha256 === undefined && sourceRecord.kind === 'git' && sameSource(sourceRecord, previous?.source)) {
         return { plugin, source: previous.source, sha256: previous.sha256, dependencies, previousDirectory: null, unchanged: true, compilation: { skipped: true } };
@@ -818,6 +853,7 @@ export async function installPlugin(source, options = {}) {
         throw new Error(`Plugin '${id}' changed since its update was checked`);
       }
       if (sourceRecord.kind === 'git' && options.automatic) await checkAutomaticGitInstall(candidate, id, projectRoot);
+      const reviewedCandidateHash = reviewedBundled ? hashPluginDir(candidate).sha256 : null;
       if (sourceRecord.kind !== 'link') {
         const installDeps = options.installDependencies || installPluginDependencies;
         dependencies = await installDeps(candidate, id, { allowScripts: previous?.allow_install_scripts === true });
@@ -825,12 +861,14 @@ export async function installPlugin(source, options = {}) {
       }
       sha256 = hashPluginDir(candidate, { distribution: Boolean(verifiedSha) }).sha256;
       if (verifiedSha && sha256 !== verifiedSha) throw new Error('Received plugin changed during dependency installation');
+      if (reviewedBundled && sha256 !== reviewedCandidateHash) throw new Error('Reviewed bundled candidate source changed during dependency installation');
 
       // A checkout may have changed while dependencies were being installed.
       if (exists) {
-        if (reviewedInstalledSha256 !== undefined) {
+        if (reviewedInstalledSha256 !== undefined || reviewedBundled) {
           const currentRecord = readPluginRecord({ id, scope, pluginsDir });
-          if (!sameSource(previous?.source, currentRecord?.source) || previous?.sha256 !== currentRecord?.sha256) {
+          if (!sameSource(previous?.source, currentRecord?.source) || previous?.sha256 !== currentRecord?.sha256 ||
+              (reviewedBundled && (JSON.stringify(previous?.frontmatter) !== JSON.stringify(currentRecord?.frontmatter) || previous?.body !== currentRecord?.body))) {
             throw new Error(`Plugin '${id}' installation record changed after review`);
           }
         }
@@ -847,10 +885,18 @@ export async function installPlugin(source, options = {}) {
       try {
         fs.renameSync(candidate, dest);
         switched = true;
+        // On reviewed migration, even a partially failed receipt write must be restored.
+        if (reviewedBundled) recorded = true;
         await writeRecord({ id, manifest, scope, pluginsDir, source: sourceRecord, sha256, shared: previous?.shared || false });
         recorded = true;
+        if (reviewedBundled) {
+          reviewedCompilation = await recompileAfterPluginMutation(projectRoot, true, options.compileDependencies || {});
+          if (reviewedCompilation.ok !== true) throw new Error('Reviewed bundled migration compilation failed: ' + reviewedCompilation.error);
+          if (options.finalizeReviewedBundled) await options.finalizeReviewedBundled(plugin);
+        }
         await emit(vaultRoot, id, 'installed', { version, scope, source: sourceRecord, sha256,
-          ...(reviewedInstalledSha256 !== undefined ? { reviewed_replacement: { previous_source: previous.source, previous_sha256: previous.sha256, reviewed_sha256: reviewedInstalledSha256, retained_directory: path.basename(archive) } } : {}) });
+          ...(reviewedInstalledSha256 !== undefined ? { reviewed_replacement: { previous_source: previous.source, previous_sha256: previous.sha256, reviewed_sha256: reviewedInstalledSha256, retained_directory: path.basename(archive) } } : {}),
+          ...(reviewedBundled ? { reviewed_bundled_migration: { previous_source: previous.source, previous_sha256: previous.sha256, reviewed_sha256: reviewedBundled.currentSha256, previous_receipt_sha256: crypto.createHash('sha256').update(JSON.stringify({ frontmatter: previous.frontmatter, body: previous.body })).digest('hex'), retained_directory: path.basename(archive), candidate_commit: sourceRecord.commit } } : {}) });
       } catch (error) {
         if (switched) fs.rmSync(dest, { recursive: true, force: true });
         if (archive) fs.renameSync(archive, dest);
@@ -859,9 +905,18 @@ export async function installPlugin(source, options = {}) {
           if (previous) await writeVfsDocument(recordPath(id), previous.frontmatter, previous.body, rollback);
           else await deleteVfsDocument(recordPath(id), rollback);
         }
+        if (reviewedBundled && switched) {
+          const restored = await recompileAfterPluginMutation(projectRoot, true, options.compileDependencies || {});
+          let restorationError = restored.ok !== true ? restored.error : null;
+          try { if (options.finalizeReviewedBundled) await options.finalizeReviewedBundled(plugin); }
+          catch (err) { restorationError ||= err.message; }
+          if (restorationError) throw new Error('Reviewed bundled source and receipt restored, but derived restoration failed: ' + restorationError, { cause: error });
+        }
         throw error;
       }
-      if (archive) {
+      // Preserve the full reviewed source (including runtime dependencies) until
+      // explicit subsequent review; ordinary replacement pruning is unchanged.
+      if (archive && !reviewedBundled) {
         try {
           pruneReplacementArchives(path.dirname(archive), { id, keep: 1, prefer: path.basename(archive) });
         } catch (error) {
@@ -876,7 +931,7 @@ export async function installPlugin(source, options = {}) {
     // A plugin ships the skill that tells an agent how to use it: register every declared
     // skill in the skill manager (registry) so it is discoverable and usable like any skill.
     const skillScaffold = options.recompile === false ? { registered: [], skipped: true } : await scaffoldPluginSkills(plugin);
-    const compilation = options.recompile === false ? { skipped: true } : await recompileAfterPluginMutation(projectRoot, true, options.compileDependencies || {});
+    const compilation = reviewedCompilation || (options.recompile === false ? { skipped: true } : await recompileAfterPluginMutation(projectRoot, true, options.compileDependencies || {}));
     return { plugin, source: sourceRecord, sha256, dependencies, previousDirectory: archive, compilation, skills: skillScaffold };
   } finally {
     if (staging) fs.rmSync(staging, { recursive: true, force: true });

@@ -1,11 +1,11 @@
 import { installPlugin as install } from '../../core/plugin-distribution.mjs';
-import { syncPluginCommands } from '../command.mjs';
+import { syncPluginCommands, removePluginCommands } from '../command.mjs';
 
 export async function installPlugin(args = []) {
   // Every plugin installs into the shared folder; `--global` is accepted and changes nothing.
   const isLink = args.includes('--link') || args.includes('-l');
   const values = [];
-  let commit, reviewedInstalledSha256;
+  let commit, reviewedInstalledSha256, reviewedBundledSha256, expectedBundledSha256;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--commit' || arg.startsWith('--commit=')) {
@@ -24,6 +24,14 @@ export async function installPlugin(args = []) {
         return;
       }
       reviewedInstalledSha256 = sha;
+    } else if (arg === '--reviewed-bundled-sha256' || arg.startsWith('--reviewed-bundled-sha256=')) {
+      const sha = arg.includes('=') ? arg.slice('--reviewed-bundled-sha256='.length) : args[++i];
+      if (reviewedBundledSha256 !== undefined || !/^[a-f0-9]{64}$/.test(sha || '')) { console.error('Reviewed bundled SHA-256 must be supplied once as 64 lowercase hexadecimal characters'); process.exitCode = 1; return; }
+      reviewedBundledSha256 = sha;
+    } else if (arg === '--expected-bundled-sha256' || arg.startsWith('--expected-bundled-sha256=')) {
+      const sha = arg.includes('=') ? arg.slice('--expected-bundled-sha256='.length) : args[++i];
+      if (expectedBundledSha256 !== undefined || !/^[a-f0-9]{64}$/.test(sha || '')) { console.error('Expected bundled receipt SHA-256 must be supplied once as 64 lowercase hexadecimal characters'); process.exitCode = 1; return; }
+      expectedBundledSha256 = sha;
     } else if (!arg.startsWith('-')) values.push(arg);
     else if (!['--replace','--link','-l','--global','-g','--project'].includes(arg)) {
       console.error('Unknown plugin install option: ' + arg);
@@ -49,7 +57,15 @@ export async function installPlugin(args = []) {
   }
 
   try {
-    const result = await install(source, { projectRoot: process.cwd(), link: isLink, replace:args.includes('--replace'), commit, reviewedInstalledSha256 });
+    const migration = reviewedBundledSha256 !== undefined || expectedBundledSha256 !== undefined;
+    const result = await install(source, { projectRoot: process.cwd(), link: isLink, replace:args.includes('--replace'), commit, reviewedInstalledSha256, reviewedBundledSha256, expectedBundledSha256,
+      ...(migration ? { finalizeReviewedBundled: async (plugin) => {
+        // Rebuild only this owner's generated commands, including on rollback.
+        removePluginCommands(plugin.id, { global: true });
+        syncPluginCommands(plugin.dir, { global: true });
+        const { autoCompileSurfaces } = await import('../../core/auto-compile.mjs');
+        if (!await autoCompileSurfaces({ layer: 'global' })) throw new Error('Reviewed bundled migration command/surface compilation failed');
+      } } : {}) });
     const from = result.source.kind === 'peer' ? `peer ${result.source.peer_hostname}` : result.source.kind;
     console.log(`\n✅ Installed '${result.plugin.name}' (id: ${result.plugin.id}, v${result.plugin.version}) from ${from}`);
     console.log(`   Location: ${result.plugin.dir}`);
@@ -60,6 +76,7 @@ export async function installPlugin(args = []) {
     } else if (result.dependencies?.reason && !['no package.json', 'no dependencies declared'].includes(result.dependencies.reason)) {
       console.log(`   Dependencies: NOT installed (${result.dependencies.reason})`);
     }
+    if (migration) return; // Transaction already synchronized commands and surfaces, or rolled back.
     const cmds = syncPluginCommands(result.plugin.dir, { global: true });
     if (cmds.created.length) console.log(`   Commands: ${cmds.created.map((c) => `total-recall ${c}`).join(', ')}`);
     for (const c of cmds.skipped) console.log(`   Skipped command '${c.name}': ${c.reason}`);
