@@ -6,6 +6,8 @@ import { dependencyStorageStatus } from "../../core/dependency-storage.mjs";
 import { packageManagerSpawnSync } from "../../core/pnpm-launcher.mjs";
 import { PACKAGE_ROOT, validatePluginManifest, isCronExpression } from "../../core/plugin-loader.mjs";
 import { installPlugin } from "../../core/plugin-store.mjs";
+import { loadPluginModule } from '../../core/plugin-runtime.mjs';
+import { readRegisteredProjects } from '../../core/brain-registry.mjs';
 import { readPluginEntries } from "../../core/plugin-bundle.mjs";
 
 function toTitleCase(kebab) {
@@ -149,7 +151,7 @@ const MULTI_HARNESS_GITIGNORE = [
 /** Validate managed creation intent before filesystem, account or network work. */
 export function validateManagedCreateArgs(args) {
   const flags = new Set(['--global', '-g', '--with-cli', '--with-generator', '--with-ui',
-    '--with-task', '--with-skill', '--capability', '--github', '--public', '--no-install', '--managed-lifecycle']);
+    '--with-task', '--with-skill', '--capability', '--github', '--public', '--no-install', '--managed-lifecycle', '--managed-branding']);
   const valued = new Set(['--api-key', '--repo-dir', '--name', '--description', '--use-case',
     '--category', '--from-skill', '--task-command', '--task-schedule', '--task-intent', '--tier', '--archetype']);
   const repeatable = new Set(['--api-key', '--use-case']);
@@ -177,11 +179,14 @@ export async function createPlugin(args = [], {
   install = installPlugin,
   fetchImpl = globalThis.fetch,
   githubToken,
+  brandFactory,
 } = {}) {
   // Every plugin is installed in the shared folder; --global is accepted and changes nothing.
   // A plugin always has a typed, discoverable CLI, including a truthful scaffold status.
   let withCli = true;
   const managed = args.includes("--managed-lifecycle");
+  const branded = args.includes("--managed-branding");
+  if (branded && !managed) throw new Error("Managed branding requires managed lifecycle");
   if (managed) validateManagedCreateArgs(args);
   const withGenerator = args.includes("--with-generator");
   // The owner authors the native Home after defining the plugin's workflows.
@@ -207,7 +212,7 @@ export async function createPlugin(args = [], {
   const cleanArgs = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (["--global", "-g", "--with-cli", "--with-generator", "--with-ui", "--with-task", "--with-skill", "--capability", "--github", "--public", "--no-install", "--managed-lifecycle"].includes(arg)) {
+    if (["--global", "-g", "--with-cli", "--with-generator", "--with-ui", "--with-task", "--with-skill", "--capability", "--github", "--public", "--no-install", "--managed-lifecycle", "--managed-branding"].includes(arg)) {
       continue;
     }
     if (arg === "--api-key" && args[i + 1]) { apiKeys.push(args[++i]); continue; }
@@ -335,6 +340,22 @@ export async function createPlugin(args = [], {
   }
   if (archDef?.withUi) asksForUi = true;
 
+  const canonicalRepo = resolvePluginRepositoryDir(id);
+  const selectedRepo = resolvePluginRepositoryDir(id, { repoDirArg });
+  if (branded && selectedRepo !== canonicalRepo) throw new Error('Managed creation requires the configured canonical owner repository');
+  if (branded && readRegisteredProjects().some(row => {
+    if (row.path === selectedRepo) return true;
+    if (typeof row.path !== 'string') return false;
+    return [`tr-plugin-${id}`, `present-plugin-${id}`].includes(path.basename(row.path));
+  })) throw new Error('Plugin already has a registered owner; use the existing project (no changes made)');
+  const brand = branded ? await (brandFactory || (await loadPluginModule('plugin-manager', 'creation-brand')).generateCreationBrand)({
+    id, name: name || skillFrontmatter.name || toTitleCase(id), brickOnly: Boolean(archDef?.brickOnly)
+  }) : null;
+  if (brand) {
+    const allowed = archDef?.brickOnly ? ['DESIGN.md','ui/logo.svg'] : ['DESIGN.md','ui/logo.svg','ui/home.js'];
+    if (brand.branding?.logo !== 'ui/logo.svg' || Object.keys(brand.files || {}).sort().join() !== allowed.sort().join() ||
+        Object.values(brand.files).some(bytes=>typeof bytes!=='string'||bytes.length>65536)) throw new Error('Invalid owner brand plan');
+  }
   if (publicRepo && !createGithub) throw new Error('--public requires --github');
   const resolvedGithubToken = createGithub
     ? (githubToken !== undefined ? githubToken : readAuthGithubToken())
@@ -582,6 +603,19 @@ export default generateContext;
     fs.writeFileSync(path.join(pluginDir, "generator.mjs"), generatorContent, "utf8");
   }
 
+  if (brand) {
+    manifest.branding = brand.branding;
+    if (brand.ui) {
+      manifest.ui = brand.ui;
+      manifest.native_home_reads = ['status'];
+      manifest.cli.subcommands.find(row=>row.name==='status').args = [];
+    }
+    for (const [relative, bytes] of Object.entries(brand.files)) {
+      const file=path.join(pluginDir,relative);
+      fs.mkdirSync(path.dirname(file),{recursive:true});
+      fs.writeFileSync(file,bytes,{encoding:'utf8',flag:'wx'});
+    }
+  }
   const validation = validatePluginManifest(manifest);
   if (!validation.valid) {
     console.error("❌ Validation failed for generated manifest:", validation.errors);
@@ -622,6 +656,7 @@ export default generateContext;
   if (category) lines.push(`- **SSSS Category**: \`${category}\``);
   if (withCli) lines.push(`- **CLI Command**: \`npx total-recall ${id}\``);
   if (withTask) lines.push(`- **Scheduled task**: \`${taskCommand}\` at \`${taskSchedule}\` (selected node; implement the command and choose a node before use)`);
+  if (brand) lines.push("- Original repo-native brand and accessible palette generated by Plugin Manager. Native Home is a read-only scaffold, not a release.");
   if (asksForUi) lines.push('- **UI**: author the plugin workspace and its native panels for this plugin’s own function. Declare the panels in `ui.elements[]`.');
   if (apiKeys.length) lines.push('- **API key**: store it with the Auth plugin: `total-recall auth secret set ' + apiKeys[0] + ' --stdin`. To verify it against the service first, pipe it to `npx total-recall ' + id + ' token set --stdin`. The plugin Home shows only whether the key is present.');
   lines.push(
@@ -705,7 +740,7 @@ test('manifest identifies the plugin', () => {
 });
 
 test('every file the manifest references exists', () => {
-  const refs = [manifest.cli?.handler, manifest.compile?.generator, manifest.ui?.design_tokens, ...(manifest.skills || []).map((s) => s.path), ...(manifest.ui?.elements || []).map((e) => e.module)].filter(Boolean);
+  const refs = [manifest.branding?.logo, manifest.cli?.handler, manifest.compile?.generator, manifest.ui?.design_tokens, ...(manifest.skills || []).map((s) => s.path), ...(manifest.ui?.elements || []).map((e) => e.module)].filter(Boolean);
   for (const ref of refs) assert.ok(fs.existsSync(path.join(root, ref)), \`missing \${ref}\`);
 });
 `, 'utf8');

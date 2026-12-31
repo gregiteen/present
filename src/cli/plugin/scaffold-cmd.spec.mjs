@@ -16,9 +16,9 @@ it('prints standalone and nested scaffold help without creating a plugin', async
   expect(createPlugin).not.toHaveBeenCalled();
 });
 
-it('preserves normal create and Codex-package delegation', async () => {
-  await scaffold(['plugin', 'fixture', '--no-install']);
+it('directs standalone creation through Plugin Manager and preserves Codex-package delegation', async () => {
+  await expect(scaffold(['plugin', 'fixture', '--no-install'])).rejects.toThrow(/plugin-manager create/);
   await run(['node', 'total-recall', 'scaffold', 'codex-plugin', '--help']);
-  expect(createPlugin).toHaveBeenCalledWith(['fixture', '--no-install']);
+  expect(createPlugin).not.toHaveBeenCalled();
   expect(runCodexPackage).toHaveBeenCalledWith(['--help']);
 });

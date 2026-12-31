@@ -26,7 +26,7 @@ async function scaffold(args) {
     printHelp();
     return;
   }
-  return createPlugin(args);
+  throw new Error("Create through present plugin-manager create so Project Manager and branding are provisioned");
 }
 
 export async function run(argv = []) {
