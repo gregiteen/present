@@ -693,6 +693,7 @@ const EXECUTORS = {
   'cli-curator': { id: 'cli-curator', run: runCliCurator },
   'skill-manager': { id: 'skill-manager', run: runSkillGap },
   dream: { id: 'dream', run: runDream },
+  'owner-read': { id: 'owner-read', run: (task,ctx) => ctx?.durableOwnerRead?.run ? ctx.durableOwnerRead.run(task) : { success:false, terminal:true, error:'Verified owner-read authority is not bound', executor:'owner-read' } },
   custom: { id: 'custom', run: runCustom },
   legacy: { id: 'legacy', run: runLegacyDispatch },
 };
@@ -703,6 +704,7 @@ const EXECUTORS = {
 export function resolveExecutor(task) {
   const t = normalizeTask(task);
   if (isRetiredResearchTask(t)) return null;
+  if(t.executor==='owner-read')return EXECUTORS['owner-read'];
 
   if (t.category === 'skill-engineering') return EXECUTORS['skill-manager'];
   if (t.category === 'lesson-review' || t.category === 'self-evaluation') return EXECUTORS['lesson-review'];

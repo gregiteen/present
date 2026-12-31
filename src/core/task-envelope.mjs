@@ -222,6 +222,7 @@ function inferKind(task) {
 export function persistEnvelope(envelope, queueDir) {
   const task = normalizeTask(envelope);
   if (isRetiredResearchTask(task)) throw new Error('The Research Queue is retired.');
+  if(task.executor==='owner-read'||task.category==='owner-read')throw new Error('Use verified durable owner-read admission.');
   if (!fs.existsSync(queueDir)) {
     fs.mkdirSync(queueDir, { recursive: true });
   }
@@ -302,8 +303,8 @@ export function getTask(queueDir, slug) {
 }
 
 /** Compare the observed envelope and commit through the same VFS path for every status change. */
-export function transitionTaskStatus(queueDir, task, status, { expectedStatus, lastError, retryAt, cancellationReason, executionJob, executionAttempt, expiredAt, audit, priority } = {}) {
-  return changeTaskStatus(queueDir, task, status, { expectedStatus, lastError, retryAt, cancellationReason, executionJob, executionAttempt, expiredAt, audit, priority });
+export function transitionTaskStatus(queueDir, task, status, { expectedStatus, lastError, retryAt, cancellationReason, executionJob, executionAttempt, expiredAt, audit, priority, completionReceipt } = {}) {
+  return changeTaskStatus(queueDir, task, status, { expectedStatus, lastError, retryAt, cancellationReason, executionJob, executionAttempt, expiredAt, audit, priority, completionReceipt });
 }
 
 function applyAuditMetadata(data, audit) {
@@ -317,7 +318,7 @@ function applyAuditMetadata(data, audit) {
   if (audit.verifiedAt) data.audit_verified_at = audit.verifiedAt;
 }
 
-async function changeTaskStatus(queueDir, task, status, { expectedStatus, lastError, retryAt, cancellationReason, replaySource, executionJob, executionAttempt, expiredAt, audit, reopenAudited, priority } = {}) {
+async function changeTaskStatus(queueDir, task, status, { expectedStatus, lastError, retryAt, cancellationReason, replaySource, executionJob, executionAttempt, expiredAt, audit, reopenAudited, priority, completionReceipt } = {}) {
   if (!fs.existsSync(queueDir)) return { success: false, error: `Task not found: ${task.slug}` };
   const filepath = task._filepath || path.join(queueDir, `${task.slug}.md`);
   const relative = path.relative(path.resolve(queueDir), path.resolve(filepath));
@@ -342,6 +343,19 @@ async function changeTaskStatus(queueDir, task, status, { expectedStatus, lastEr
   if (reopenAudited && (observed !== 'cancelled' || data.executor !== 'lesson-review')) {
     return { success: false, error: `Only expired/cancelled lesson reviews can be reopened by audit: ${task.slug}` };
   }
+  // Durable owner reads must commit their bounded, signed result together with
+  // the terminal CAS. Other executors never gain this completion channel.
+  if(data.executor==='owner-read'&&observed==='failed'&&status==='pending')return {success:false,error:'A new verified owner-read request is required'};
+  if (data.executor === 'owner-read' && status === 'completed') {
+    const r=completionReceipt?.receipt;
+    const fields=['version','slug','requestId','principal','session','workspace','node','grantId','plugin','operation','observedAt','text'];
+    const safeRef=/^[a-zA-Z0-9][a-zA-Z0-9:_.-]{0,127}$/;
+    if (observed!=='in-progress'||!r||Object.keys(r).length!==fields.length||!fields.every(k=>Object.hasOwn(r,k))||r.version!==1||r.slug!==data.slug||
+        !fields.slice(1,10).every(k=>safeRef.test(r[k]||''))||fields.slice(2,10).some(k=>r[k]!==data.payload?.grant?.[k])||!Number.isSafeInteger(r.observedAt)||typeof r.text!=='string'||r.text.length>500||/[\r\n<>]/.test(r.text)||
+        !/^[a-zA-Z0-9_-]{40,512}$/.test(completionReceipt?.signature||'')||Object.keys(completionReceipt).length!==2)
+      return {success:false,error:'Durable owner read requires a bounded signed completion receipt'};
+    data.completion_receipt=completionReceipt;
+  } else if(completionReceipt!==undefined) return {success:false,error:'Completion receipt is not allowed for this transition'};
   data.status = status;
   data.updated_at = new Date().toISOString();
   if (priority !== undefined) data.priority = normalizePriority(priority);

@@ -836,7 +836,7 @@ async function main() {
               expectedStatus: 'in-progress', cancellationReason: result.error, executionJob: result.job,
             });
           } else if (result.success) {
-            await updateTaskStatus(task, 'completed', taskQueue, null, { expectedStatus: 'in-progress', executionJob: result.job });
+            await updateTaskStatus(task, 'completed', taskQueue, null, { expectedStatus: 'in-progress', executionJob: result.job, ...(result.executor==='owner-read'&&result.completionReceipt?{completionReceipt:result.completionReceipt}:{}) });
             if (task.executor === 'rule-concise') logger.info('daemon-loop', `Task ${task.slug} completed: ${result.output}`);
           } else {
             task.retry_count = (task.retry_count || 0) + 1;
