@@ -1,3 +1,4 @@
+import { rejectLocalFleetMutation, FLEET_TAG, MACHINE_TAG } from '../core/scoped-rule-fleet.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -306,6 +307,8 @@ async function rememberInBrain(args) {
   // Provenance lives in source.type + tags — not a title prefix
   const finalTitle = title || defaultTitleFromBody(bodyContent);
   const finalTags = Array.isArray(tags) ? [...tags] : [];
+  if(finalTags.includes(FLEET_TAG) && (layer==='project'||!RULE_CATEGORIES.has(category)||finalTags.includes(MACHINE_TAG))) throw Error('Present-global classification is only for canonical global rules');
+  if(layer!=='project') rejectLocalFleetMutation(resolvedBrainDir,finalSlug,finalTags);
   if (!finalTags.includes('self-captured') && !title) {
     finalTags.push('self-captured');
   }

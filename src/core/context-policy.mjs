@@ -54,7 +54,7 @@ export function curatedRules(nodes, now = Date.now()) {
   if (!rules || typeof rules !== 'object' || Array.isArray(rules)) return nodes;
   return nodes.map(node => {
     const entry = rules[`${node._layer || 'project'}:${node.slug}`];
-    if (!RULE_CATEGORIES.has(node.category) || !entry || !curationMatches(entry, node)) return node;
+    if (node._fleetAuthority === true || !RULE_CATEGORIES.has(node.category) || !entry || !curationMatches(entry, node)) return node;
     if (entry.enabled === false && typeof entry.reason === 'string' && entry.reason.trim()) return { ...node, _contextExcluded: true };
     if (entry.enabled !== undefined && entry.enabled !== true) return node;
     if (
@@ -134,7 +134,7 @@ export function selectRules(nodes, { actions = [], projectRoot = process.cwd(), 
     if (!ruleMatchesRuntimeContext(node, runtimeContext)) return false;
     const sourceTags = Array.isArray(node.tags) ? node.tags : [];
     if (node._layer === 'global' && !globalScope && !node.project &&
-        !node[PROJECT_SHARING_GRANT] && !(sourceTags.includes('context:universal') || sourceTags.includes('context:shared'))) return false;
+        !node[PROJECT_SHARING_GRANT] && !(sourceTags.includes('context:universal') || sourceTags.includes('context:shared') || sourceTags.includes('context:present-global') || sourceTags.includes('context:machine'))) return false;
     const tags = node._contextTags ?? sourceTags;
     if (tags.includes('context:universal')) return true;
     const triggers = tags.flatMap(t => {
@@ -155,7 +155,7 @@ export function selectRules(nodes, { actions = [], projectRoot = process.cwd(), 
     if (bootstrap) return false;
     return true;
   });
-  return applicable.filter(node => !applicable.some(other => other !== node && other.subject && other.subject === node.subject &&
+  return applicable.filter(node => node._fleetAuthority === true || !applicable.some(other => other !== node && other.subject && other.subject === node.subject &&
     other.supersedes?.includes(node.slug))).sort((a, b) =>
     Number(b.priority === 'absolute') - Number(a.priority === 'absolute') || (b.importance || 3) - (a.importance || 3) || String(a.slug).localeCompare(String(b.slug)));
 }

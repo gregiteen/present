@@ -3,6 +3,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { getBothBrains } from './agent-dir.mjs';
 import { getNodes } from '../core/vault-cache.mjs';
+import { effectiveGlobalNodes, refreshFleetRules, fleetStatus, readFleetCache, writeFleetRule, authoritySetting, buildFleetSnapshot } from '../core/scoped-rule-fleet.mjs';
 import { mergeGlobalRuleNodes } from '../core/surface.mjs';
 import { isBrainEnabled, listLocalBrains, findLocalBrain } from '../core/brain-registry.mjs';
 import { conciseCoverage, runConciseRules } from '../core/rule-concise.mjs';
@@ -54,6 +55,8 @@ function help() {
 
   Usage: total-recall rules <command> [options]
 
+    fleet status|refresh [--json]         Inspect or refresh the configured Present-global policy projection
+    fleet edit <slug> --expected <revision> --body-file <file> [--json]  Edit an existing non-immutable fleet rule at its canonical owner
     audit   [--budget N] [--top N] [--json]   Capsule size per action, largest rules, curation health
     show    <slug> [--global|--project|--brain NAME] [--json]  Print one rule's full text (the capsule's rule ids are expandable this way)
     history <slug> [--global|--project|--brain NAME] [--json]  A rule's change history (timestamp, action, before/after revision)
@@ -98,7 +101,7 @@ function loadState({ allowGlobal = false } = {}) {
   const repo = path.basename(projectRoot).toLowerCase();
   // Rules scoped to other repos never reach this capsule, so they are neither audited nor curated here.
   const nodes = mergeGlobalRuleNodes(own ? getNodes(path.join(own, 'memory-vault')) : [],
-    global ? getNodes(path.join(global, 'memory-vault')) : []).filter(n => !RULE_CATEGORIES.has(n.category) || ruleAppliesToRepo(n, repo));
+    effectiveGlobalNodes(global, global ? getNodes(path.join(global, 'memory-vault')) : []).nodes).filter(n => !RULE_CATEGORIES.has(n.category) || ruleAppliesToRepo(n, repo));
   // Superseded and expired rules never reach a capsule either; prune lists them from `all`.
   const all = nodes;
   const live = nodes.filter(n => !RULE_CATEGORIES.has(n.category) || (!n.superseded_by && !(n.expires_at && Date.parse(n.expires_at) <= Date.now())));
@@ -608,6 +611,30 @@ async function changelog(args) {
 export default async function rules(args = []) {
   const [cmd, ...rest] = args;
   if (!cmd || cmd === '--help' || cmd === 'help') return help();
+  if (cmd === 'fleet') {
+    if (!rest.length || rest.includes('--help')) { console.log('Usage: present rules fleet status|refresh [--json] | edit <slug> --expected <revision> --body-file <file> [--json]'); return; }
+    const [op,...options]=rest;
+    const dir=getBothBrains().global?.brainDir;
+    if (!dir || !isBrainEnabled(dir)) throw Error('No enabled global brain');
+    if (op==='edit') {
+      const {values,positionals}=parseArgs({args:options,allowPositionals:true,strict:true,options:{expected:{type:'string'},'body-file':{type:'string'},json:{type:'boolean'}}});
+      if(positionals.length!==1||!values.expected||!values['body-file'])throw Error('Use fleet edit <slug> --expected <revision> --body-file <file>');
+      const st=fs.statSync(values['body-file']); if(!st.isFile()||st.size>100000)throw Error('Rule body file must be bounded regular file');
+      console.log(JSON.stringify(await writeFleetRule(dir,{slug:positionals[0],expectedRevision:values.expected,body:fs.readFileSync(values['body-file'],'utf8').trim()}),null,2));
+      return;
+    }
+    if (!['status','refresh'].includes(op) || options.some(x=>x!=='--json')) throw Error('Unknown fleet rule operation');
+    if(authoritySetting(dir).mode==='local') {
+      const snapshot=buildFleetSnapshot(getNodes(path.join(dir,'memory-vault')));
+      console.log(JSON.stringify({state:'authority',revision:snapshot.revision,ruleCount:snapshot.rules.length,conflicts:[],refreshFailed:false},null,2));return;
+    }
+    const cache=op==='refresh' ? await refreshFleetRules(dir,{force:true}) : readFleetCache(dir);
+    const local=effectiveGlobalNodes(dir,getNodes(path.join(dir,'memory-vault')));
+    const status=fleetStatus({...local,cache});
+    console.log(JSON.stringify(status,null,2));
+    if (op==='refresh' && status.state!=='current') process.exitCode=1;
+    return;
+  }
   if (cmd === 'concise') return concise(rest);
   if (cmd === 'audit') return audit(rest);
   if (cmd === 'check') return check(rest);

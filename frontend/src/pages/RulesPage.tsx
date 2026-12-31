@@ -9,15 +9,20 @@ interface RuleNode {
   importance: number;
   body: string;
   scope: 'global' | 'project';
+  policyScope?: 'present-global' | 'machine';
+  editable?: boolean;
 }
 
 export default function RulesPage({ activeBrainId }: { activeBrainId: string }) {
   const [rules, setRules] = useState<RuleNode[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [sharedEdit, setSharedEdit] = useState<{slug:string; body:string; revision:string} | null>(null);
+  const [sharedError, setSharedError] = useState<string | null>(null);
+  const [sharedBusy, setSharedBusy] = useState(false);
 
   useEffect(() => {
-    fetchRules();
+    setSharedEdit(null);setSharedError(null);fetchRules();
   }, [activeBrainId]);
 
   async function fetchRules() {
@@ -69,6 +74,34 @@ export default function RulesPage({ activeBrainId }: { activeBrainId: string }) 
     }
   };
 
+  async function beginSharedEdit(rule: RuleNode) {
+    setSharedBusy(true);setSharedError(null);
+    try {
+      const response=await apiFetch(getApiBase()+'/api/rules/present-global');
+      if(!response.ok)throw new Error('The global authority is unavailable.');
+      const snapshot=await response.json();
+      const current=snapshot.rules?.find((item:RuleNode)=>item.slug===rule.slug);
+      if(!current || !snapshot.revision)throw new Error('Refresh the rules before editing.');
+      setSharedEdit({slug:rule.slug,body:current.body,revision:snapshot.revision});
+    }catch(err){setSharedError(err instanceof Error?err.message:'Cannot read authority rule.');}
+    finally{setSharedBusy(false);}
+  }
+  async function saveSharedEdit() {
+    if(!sharedEdit || !sharedEdit.body.trim())return;
+    setSharedBusy(true);setSharedError(null);
+    try {
+      const response=await apiFetch(getApiBase()+'/api/rules/present-global/'+encodeURIComponent(sharedEdit.slug),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({body:sharedEdit.body.trim(),expectedRevision:sharedEdit.revision})});
+      if(!response.ok){const detail=await response.json().catch(()=>({}));throw new Error(detail.error||'The authority did not confirm this change. Refresh before retrying.');}
+      const verified=await apiFetch(getApiBase()+'/api/rules/present-global');
+      const snapshot=verified.ok?await verified.json():null;
+      if(!snapshot?.rules?.some((rule:RuleNode)=>rule.slug===sharedEdit.slug&&rule.body===sharedEdit.body.trim())){
+        setSharedEdit(null);throw new Error('Authority accepted the edit, but readback is unconfirmed. Refresh before editing again.');
+      }
+      setSharedEdit(null);await fetchRules();
+    }catch(err){setSharedError(err instanceof Error?err.message:'Authority edit not confirmed. Refresh before retrying.');}
+    finally{setSharedBusy(false);}
+  }
+
   const invariants = rules.filter((r) => r.category === 'invariants');
   const preferences = rules.filter((r) => r.category === 'preferences');
   const corrections = rules.filter((r) => r.category === 'anti-patterns');
@@ -100,7 +133,7 @@ export default function RulesPage({ activeBrainId }: { activeBrainId: string }) 
           <h4 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: 'var(--text-primary)' }}>{rule.title}</h4>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <span style={{ fontSize: 11, fontWeight: 500, color: 'var(--text-secondary)', background: 'rgba(148, 163, 184, 0.12)', border: '1px solid rgba(148, 163, 184, 0.15)', padding: '2px 8px', borderRadius: 6 }}>
-              {rule.scope} brain
+              {rule.policyScope === 'present-global' ? 'Present-global authority' : rule.policyScope === 'machine' ? 'Authority host only' : rule.scope === 'project' ? 'Repository brain' : 'Legacy global brain'}
             </span>
             <span style={{ fontSize: 12, color: 'gold' }} aria-label={`Importance ${stars} of 5`}>
               {'★'.repeat(stars) + '☆'.repeat(5 - stars)}
@@ -111,7 +144,16 @@ export default function RulesPage({ activeBrainId }: { activeBrainId: string }) 
           {rule.body || '(no body)'}
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 6 }}>
-          {isArchived ? (
+          {rule.policyScope === 'present-global' ? (
+            sharedEdit?.slug===rule.slug ? <div style={{width:'100%',display:'grid',gap:8}}>
+              <label htmlFor={'shared-rule-'+rule.slug}>Present-global rule wording</label>
+              <textarea id={'shared-rule-'+rule.slug} value={sharedEdit.body} onChange={e=>setSharedEdit({...sharedEdit,body:e.target.value})} rows={4}/>
+              <div style={{display:'flex',gap:8}}>
+                <button disabled={sharedBusy||!sharedEdit.body.trim()} onClick={saveSharedEdit}>Save at authority</button>
+                <button disabled={sharedBusy} onClick={()=>{setSharedEdit(null);setSharedError(null);}}>Cancel</button>
+              </div>
+            </div> : rule.editable ? <button disabled={sharedBusy} onClick={()=>beginSharedEdit(rule)}>Edit shared rule</button> : <small>Managed by the global rule owner.</small>
+          ) : isArchived ? (
             <button
               onClick={() => handleRestore(rule)}
               style={{ padding: '6px 12px', borderRadius: 6, background: 'rgba(148, 163, 184, 0.1)', border: '1px solid var(--border)', cursor: 'pointer', color: 'var(--text-primary)', fontSize: 12, fontWeight: 500 }}
@@ -140,10 +182,11 @@ export default function RulesPage({ activeBrainId }: { activeBrainId: string }) 
       <header style={{ marginBottom: 40 }}>
         <h1 style={{ margin: '0 0 8px 0', fontSize: 28, color: 'var(--text-primary)' }}>Agent Rules</h1>
         <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: 16 }}>
-          Manage invariants, preferences, and corrections across your active brains.
+          Present-global rules are maintained at one authority. Machine rules stay on their host; repository rules stay in their repository.
         </p>
       </header>
 
+      {sharedError && <p role="alert">{sharedError}</p>}
       {error && (
         <div
           data-testid="rules-error"

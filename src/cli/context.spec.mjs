@@ -243,7 +243,7 @@ describe('context delivers skill rules (R-RB10)', () => {
   });
   it('auto-includes git and code-quality skill rules based on declared actions', () => {
     const index = { git: {}, 'code-quality': {}, plugin: {} };
-    expect(matchRoutedSkills('inspect status', '/work/repo', index, ['read'])).toEqual([]);
+    expect(matchRoutedSkills('inspect status', '/work/repo', index, ['read'])).toEqual(['git']);
     expect(matchRoutedSkills('fix bug', '/work/repo', index, ['read', 'edit'])).toEqual(['git']);
     expect(matchRoutedSkills('fix bug', '/work/repo', index, ['read', 'edit', 'test'])).toEqual(['code-quality', 'git']);
     expect(matchRoutedSkills('ship package', '/work/repo', index, ['publish'])).toEqual(['code-quality', 'git']);

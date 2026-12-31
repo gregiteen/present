@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { getBothBrains, parseLayerFlag } from './agent-dir.mjs';
 import { getNodes } from '../core/vault-cache.mjs';
+import { effectiveGlobalNodes, refreshFleetRules, fleetStatus } from '../core/scoped-rule-fleet.mjs';
 import { mergeGlobalRuleNodes, legacyRuleContributions, ruleSourceRevision } from '../core/rule-source.mjs';
 import { compileContext, capsuleResponse, renderCapsule, CONTEXT_PROFILES, PROGRESSIVE_STAGES } from '../core/context-compiler.mjs';
 import { isBrainEnabled, resolveRegisteredRepoRoot, globalBrainDirFor } from '../core/brain-registry.mjs';
@@ -29,15 +30,16 @@ export function loadContextNodes(layer, targetPath = process.cwd(), { strictRepo
   const own = layer !== 'global' && brains.project && isBrainEnabled(brains.project.brainDir) ? brains.project.brainDir : null;
   const global = layer !== 'project' && brains.global && isBrainEnabled(brains.global.brainDir) ? brains.global.brainDir : null;
   if (!own && !global) throw new Error('No enabled brain in selected scope');
-  const nodes = own ? mergeGlobalRuleNodes(getNodes(path.join(own, 'memory-vault')), global ? getNodes(path.join(global, 'memory-vault')) : []) :
-    getNodes(path.join(global, 'memory-vault')).map(n => ({ ...n, _layer: 'global' }));
+  const fleet = effectiveGlobalNodes(global, global ? getNodes(path.join(global,'memory-vault')) : []);
+  const nodes = own ? mergeGlobalRuleNodes(getNodes(path.join(own, 'memory-vault')), fleet.nodes) :
+    fleet.nodes.map(n => ({ ...n, _layer: 'global' }));
   // The repository is the brain's root, not this folder: a subfolder or a nested checkout has the same rules.
   const root = brains.project?.projectRoot || findRoot(targetPath);
   const checkout = existsSync(path.join(root, '.git'));
   const projectRoot = brains.project?.projectRoot || (checkout ? root : targetPath);
   const globalScope = layer === 'global' || (!brains.project && !checkout);
   const skillsDir = path.dirname(own || global);
-  return { own, global, nodes, projectRoot, globalScope, skillsDir, legacySkillsDir: own || globalScope ? skillsDir : null,
+  return { own, global, nodes, fleet: fleetStatus(fleet), projectRoot, globalScope, skillsDir, legacySkillsDir: own || globalScope ? skillsDir : null,
     derivedDirs: [own, global].filter(Boolean).map(dir => path.join(dir, 'memory-derived')),
     indexScopes: [own && { layer: 'project', derivedDir: path.join(own, 'memory-derived') },
       global && { layer: 'global', derivedDir: path.join(global, 'memory-derived') }].filter(Boolean) };
@@ -428,11 +430,17 @@ Delivers each applicable rule as verified concise wording or its full original, 
   const runtimeContext = (runtimeHarness || runtimeNode || runtimeEnv)
     ? { ...(runtimeHarness && { harness: runtimeHarness }), ...(runtimeNode && { node: runtimeNode }), ...(runtimeEnv && { environment: runtimeEnv }) }
     : null;
+  // Refresh the private derived projection once per five minutes. A gate never
+  // performs network I/O; it reads the same cached revision as this capsule.
+  const fleetCandidate = layer !== 'project' ? getBothBrains(targetPath).global?.brainDir : null;
+  const fleetBrain = fleetCandidate && isBrainEnabled(fleetCandidate) ? fleetCandidate : null;
+  const fleetRefresh = fleetBrain ? await refreshFleetRules(fleetBrain) : null;
   const scope = loadContextNodes(layer, targetPath);
   const { nodes, projectRoot, globalScope, skillsDir, legacySkillsDir, derivedDirs, indexScopes, own, global } = scope;
   const derivedDir = derivedDirs[0];
   const contributions = legacyRuleContributions(legacySkillsDir);
   const sourceRevision = receiptMetadata || (caller && layer === 'auto') ? ruleSourceRevision(scope, nodes, contributions) : null;
+  if (fleetBrain && scope.fleet.state !== 'not-configured') contributions.push({ id:'present-global:status', required:false, text:'## Present-global rule authority\n'+JSON.stringify({...scope.fleet,...(fleetRefresh?.refreshFailed?{state:'stale/unavailable',refreshFailed:true}:{})}) });
   let skillIndex = {};
   try {
     skillIndex = routedRuleIndex(curatedRules(nodes), { projectRoot });
@@ -491,6 +499,7 @@ Delivers each applicable rule as verified concise wording or its full original, 
     });
   }
   const response = capsuleResponse(result, { total: budget, debug, format, profile });
+  if(fleetBrain && scope.fleet.state!=='not-configured') response.fleetRules={...scope.fleet,...(fleetRefresh?.refreshFailed?{state:'stale/unavailable',refreshFailed:true}:{})};
   if (progressive && result.progressive) {
     response.progressive = {
       stage: result.progressive.stage,
@@ -527,6 +536,7 @@ Delivers each applicable rule as verified concise wording or its full original, 
       output = `${output}\n\n---\n\nProgressive capsule: stage 0/2 complete (100% required rules delivered) · cursor:${cursorId} · next: total-recall context ${JSON.stringify(effectiveQuery)} --progressive --stage 1 --cursor ${cursorId}`;
     }
   }
+  if(format==='text' && response.fleetRules && response.fleetRules.state!=='current') output += '\n\nPresent-global rules: '+response.fleetRules.state+'; latest authority policy unverified. Last confirmed restrictions retained when available.';
   try {
     writeSkillRuleIndex(targetRoot, Object.fromEntries(Object.entries(skillIndex).map(([id, entry]) => [id, { hash: entry.hash, count: entry.count }])));
   } catch { /* the gate then asks for nothing */ }

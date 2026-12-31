@@ -777,6 +777,7 @@ async function compilePointers(instructionsFile, skillsDir, nodes = [], { vaultD
  */
 export { mergeGlobalRuleNodes } from './rule-source.mjs';
 import { mergeGlobalRuleNodes } from './rule-source.mjs';
+import { effectiveGlobalNodes } from './scoped-rule-fleet.mjs';
 
 
 function resolveVaultRootAlias(vaultDir) {
@@ -824,8 +825,8 @@ export async function compileSurface({
   refreshPluginCatalog(derivedDir, projectRoot, { catalog });
   const globalVault = globalVaultFor(vaultDir);
   const ruleNodes = globalVault && fs.existsSync(globalVault)
-    ? mergeGlobalRuleNodes(nodes, getNodes(globalVault))
-    : nodes;
+    ? mergeGlobalRuleNodes(nodes, effectiveGlobalNodes(path.dirname(globalVault),getNodes(globalVault)).nodes)
+    : effectiveGlobalNodes(path.dirname(vaultDir),nodes).nodes;
 
   // ── Each output has its own trigger (ON-DEMAND-CONTEXT-01) ──
   // Entry files are static: they change only with the entry block or the client list.

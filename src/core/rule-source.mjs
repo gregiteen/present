@@ -7,6 +7,7 @@ import { detectProjectBrain } from './brain-locate.mjs';
 import { globalBrainDirFor, isBrainEnabled, readBrainToggles } from './brain-registry.mjs';
 import { conciseSourceHash, curatedRules, renderRule, RULE_CATEGORIES, ruleRoutes, selectRules, selectSkillRules } from './context-policy.mjs';
 import { loadNodes } from './vault.mjs';
+import { effectiveGlobalNodes, readFleetCache } from './scoped-rule-fleet.mjs';
 import { findRoot, rootKey, stateDir, writeBookkeeping } from './preflight-stamps.mjs';
 
 export function contextRuleScope(root, { layer = 'auto', project = detectProjectBrain(root), globalDir = globalBrainDirFor() } = {}) {
@@ -25,7 +26,7 @@ export function contextRuleScope(root, { layer = 'auto', project = detectProject
 
 export function mergeGlobalRuleNodes(projectNodes, globalNodes) {
   const own = new Set(projectNodes.filter(node => RULE_CATEGORIES.has(node.category)).map(node => node.slug));
-  return [...projectNodes, ...globalNodes.filter(node => RULE_CATEGORIES.has(node.category) && !own.has(node.slug)).map(node => ({ ...node, _layer: 'global' }))];
+  return [...projectNodes, ...globalNodes.filter(node => RULE_CATEGORIES.has(node.category) && (!own.has(node.slug) || node._fleetAuthority === true)).map(node => ({ ...node, _layer: 'global' }))];
 }
 
 const legacyFile = (skillsDir, name) => path.join(skillsDir, 'total-recall', 'rules', name + '.md');
@@ -82,7 +83,8 @@ export function currentRuleSet(root, { now = Date.now(), actions = [], skills = 
       : (typeof actions === 'string' ? actions.split(',').map(a => a.trim().toLowerCase()).filter(Boolean) : []);
     const scope = contextRuleScope(root);
     const read = dir => dir ? loadNodes(path.join(dir, 'memory-vault')) : [];
-    const nodes = scope.own ? mergeGlobalRuleNodes(read(scope.own), read(scope.global)) : read(scope.global).map(node => ({ ...node, _layer: 'global' }));
+    const globalNodes = effectiveGlobalNodes(scope.global, read(scope.global)).nodes;
+    const nodes = scope.own ? mergeGlobalRuleNodes(read(scope.own), globalNodes) : globalNodes.map(node => ({ ...node, _layer: 'global' }));
     const curated = curatedRules(nodes, now);
     const options = { projectRoot: scope.projectRoot, globalScope: scope.globalScope, now, ...(normalizedActions.length ? { actions: normalizedActions } : {}) };
     const general = selectRules(curated, options);
@@ -182,6 +184,7 @@ export function currentRuleRevision(root) {
       scope.legacySkillsDir,
       ruleVaultStatFingerprint(scope.own),
       ruleVaultStatFingerprint(scope.global),
+      readFleetCache(scope.global).revision || null,
       legacySkillsStatFingerprint(scope.legacySkillsDir),
     ])).digest('hex');
     const cacheFile = path.join(stateDir(os.homedir()), `rulerev-v1-${cacheKey}.json`);
@@ -192,7 +195,8 @@ export function currentRuleRevision(root) {
       }
     } catch { /* cache miss */ }
     const read = dir => dir ? loadNodes(path.join(dir, 'memory-vault')) : [];
-    const nodes = scope.own ? mergeGlobalRuleNodes(read(scope.own), read(scope.global)) : read(scope.global).map(node => ({ ...node, _layer: 'global' }));
+    const globalNodes = effectiveGlobalNodes(scope.global, read(scope.global)).nodes;
+    const nodes = scope.own ? mergeGlobalRuleNodes(read(scope.own), globalNodes) : globalNodes.map(node => ({ ...node, _layer: 'global' }));
     const revision = ruleSourceRevision(scope, nodes, legacyRuleContributions(scope.legacySkillsDir));
     writeBookkeeping(cacheFile, target => {
       const tmp = `${target}.${process.pid}.tmp`;

@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { currentRuleRevision } from './rule-source.mjs';
+import { currentRuleRevision, currentRuleSet } from './rule-source.mjs';
+import { buildFleetSnapshot, refreshFleetRules, FLEET_TAG } from './scoped-rule-fleet.mjs';
 import { checkReceipt, markSessionAck, sessionHasStanding, skillHashes, SKILLS } from './preflight-receipt.mjs';
 
 // Real source revision and standing logic; exclusively synthetic local brains.
@@ -36,6 +37,19 @@ describe('source-bound revision activation', () => {
     expect(check().ok).toBe(true); expect(standing()).toBe(true);
   });
   afterEach(() => { vi.unstubAllEnvs(); if (root) fs.rmSync(root,{recursive:true,force:true}); });
+  it('binds the real gate to the authoritative cached revision and rejects standing on a changed remote rule',async()=>{
+    fs.writeFileSync(path.join(global,'config','brain.json'),JSON.stringify({url:'https://authority.example.test'}));
+    const remote=(body)=>buildFleetSnapshot([{slug:'fleet-fixture',title:'Fixture authority',category:'invariants',status:'active',body,tags:[FLEET_TAG]}]);
+    const refresh=body=>refreshFleetRules(global,{force:true,resolveToken:async()=>({token:'fixture'}),fetchImpl:async()=>new Response(JSON.stringify(remote(body)))});
+    await refresh('Keep first revision.');
+    const first=currentRuleRevision(repo);expect(first).toMatch(/^[a-f0-9]{64}$/);
+    expect(currentRuleSet(repo).rules['global:fleet-fixture']).toBeTruthy();
+    const newReceipt={...receipt,source_revision:first};
+    expect(checkReceipt(repo,{home,receipt:newReceipt,now}).ok).toBe(true);
+    await refresh('Keep changed revision.');
+    expect(currentRuleRevision(repo)).not.toBe(first);
+    expect(checkReceipt(repo,{home,receipt:newReceipt,now}).ok).toBe(false);
+  });
   it('invalidates on selected local content change and restoration by a new write', () => {
     file(project,'local','Revised local invariant.'); expect(check().ok).toBe(false); expect(standing()).toBe(false);
     file(project,'local','Keep local invariant.'); expect(check().ok).toBe(false); expect(standing()).toBe(false);

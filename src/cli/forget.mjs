@@ -8,6 +8,7 @@ import { getNodes } from '../core/vault-cache.mjs';
 import { deleteVfsDocument } from '../core/ssss-operation-service.mjs';
 import { writeNodeValidatedAsync } from '../core/validated-write.mjs';
 import { invalidate } from '../core/vault-cache.mjs';
+import { rejectLocalFleetMutation } from '../core/scoped-rule-fleet.mjs';
 
 function printHelp() {
   console.log(`
@@ -128,6 +129,7 @@ async function forgetInBrain(args) {
   // Attempt deletion
   const node = isSafeVaultName(slug) ? getNodes(vaultDir).find(n => n.slug === slug) : null;
 
+  if(layer==='global') rejectLocalFleetMutation(resolvedBrainDir,slug,node?.tags||[]);
   if (!node) {
     console.error(`  ❌ Node "${slug}" not found in ${layerLabel} vault at ${vaultDir}`);
     process.exit(1);

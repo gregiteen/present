@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import RulesPage from './RulesPage';
 
 const apiFetch = vi.fn();
@@ -51,4 +51,22 @@ describe('RulesPage Component', () => {
     expect(await screen.findByTestId('rules-error')).toBeTruthy();
     expect(screen.getByText(/Failed to load agent rules/i)).toBeTruthy();
   });
+});
+
+it('labels scoped rules and saves a fleet edit only to the CAS authority route',async()=>{
+  vi.clearAllMocks();
+  const shared={slug:'shared',category:'invariants',title:'Shared',status:'active',importance:4,body:'Old.',scope:'global',policyScope:'present-global',editable:true};
+  apiFetch.mockResolvedValueOnce({ok:true,json:async()=>({rules:[shared,{...shared,slug:'machine',title:'Local',policyScope:'machine'},{...shared,slug:'repo',title:'Repository',scope:'project',policyScope:undefined}]})});
+  render(<RulesPage activeBrainId="fixture"/>);
+  expect(await screen.findByText('Present-global authority')).toBeTruthy();
+  expect(screen.getByText('Authority host only')).toBeTruthy();expect(screen.getByText('Repository brain')).toBeTruthy();
+  apiFetch.mockResolvedValueOnce({ok:true,json:async()=>({revision:'fixture-revision',rules:[shared]})});
+  fireEvent.click(screen.getByText('Edit shared rule'));
+  const editor=await screen.findByLabelText('Present-global rule wording');fireEvent.change(editor,{target:{value:'New.'}});
+  apiFetch.mockResolvedValueOnce({ok:true,json:async()=>({ok:true})});
+  apiFetch.mockResolvedValueOnce({ok:true,json:async()=>({revision:'new-fixture-revision',rules:[{...shared,body:'New.'}]})});
+  apiFetch.mockResolvedValueOnce({ok:true,json:async()=>({rules:[{...shared,body:'New.'}]})});
+  fireEvent.click(screen.getByText('Save at authority'));
+  await waitFor(()=>expect(apiFetch).toHaveBeenCalledWith('/api/rules/present-global/shared',expect.objectContaining({method:'PATCH',body:JSON.stringify({body:'New.',expectedRevision:'fixture-revision'})})));
+  expect(apiFetch.mock.calls.some(([url])=>String(url).includes('/api/memory/shared'))).toBe(false);
 });

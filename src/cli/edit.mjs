@@ -9,6 +9,7 @@ import { queueConciseRuleWrite } from '../core/rule-concise.mjs';
 import { isSafeVaultName } from '../core/vault.mjs';
 import { RULE_CATEGORIES } from '../core/context-policy.mjs';
 import { contradictionMessage, resolveContradiction, ruleRevisionDraft, withRuleSaveLock } from '../core/rule-contradiction.mjs';
+import { rejectLocalFleetMutation } from '../core/scoped-rule-fleet.mjs';
 import { resolveCliBrand } from '../core/brand-identity.mjs';
 
 const PRIORITIES = ['absolute', 'high', 'normal', 'low'];
@@ -241,6 +242,7 @@ async function editInBrain(args) {
 
   const found = locate(parsed.slug, explicitLayer);
   if (!found) {
+    if(explicitLayer!=='project') rejectLocalFleetMutation(getBothBrains().global?.brainDir,parsed.slug,parsed.changes.tags||[]);
     const where = explicitLayer === 'auto' ? 'project or global' : explicitLayer;
     console.error(`  ❌ Node "${parsed.slug}" not found in the ${where} vault.`);
     process.exitCode = 1;
@@ -255,6 +257,7 @@ async function editInBrain(args) {
 
   const raw = fs.readFileSync(found.filePath, 'utf8');
   const { data, content } = matter(raw);
+  if(found.layer==='global') rejectLocalFleetMutation(path.dirname(found.vaultDir),parsed.slug,[...(data.tags||[]),...(parsed.changes.tags||[])]);
   // An immutable/absolute rule is operator policy: a change to its meaning needs an explicit
   // --force (or the supersede path), never a silent rewrite. Priority demotion is allowed.
   if ((data.immutable === true || data.priority === 'absolute') && !parsed.force) {
