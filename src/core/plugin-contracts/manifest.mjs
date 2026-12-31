@@ -1,4 +1,5 @@
 /** Cross-field validation for plugin manifests and their command contracts. */
+import { validateBrandTokens } from "./brand-tokens.mjs";
 const plain = (v) => v && typeof v === 'object' && !Array.isArray(v);
 const COMMAND = /^[a-z][a-z0-9-]{0,63}$/;
 const ARG_NAME = /^[a-z][a-zA-Z0-9]{0,63}$/;
@@ -185,6 +186,7 @@ function validateBranding(branding, errors, warnings) {
     if (!plain(p) || typeof p.name !== 'string' || !p.name.trim()) errors.push('branding.provider needs a name');
     else if (p.url !== undefined && !/^https:\/\/[^\s]+$/.test(p.url)) errors.push('branding.provider.url must be an https URL');
   }
+  errors.push(...validateBrandTokens(branding));
   if (branding.icon !== undefined) {
     warnings.push('branding.icon is deprecated: show the real logo with branding.logo instead of an emoji or generic icon');
   }
