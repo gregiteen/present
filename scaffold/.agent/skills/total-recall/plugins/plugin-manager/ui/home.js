@@ -55,6 +55,46 @@ const STYLE = `
     background: var(--ph-stage-bg, var(--color-background, #0b1120)); border: 1px solid var(--ph-obj-border, var(--color-border, #334155)); font: 12px/1.45 var(--ph-font-mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
   [data-design-component="notice"] { padding: 12px; border-radius: var(--ph-radius, 6px); border: 1px solid var(--ph-obj-border, var(--color-border, #334155)); border-left: 3px solid var(--color-accent, #38bdf8); margin-bottom: 12px; overflow-wrap: anywhere; }
   [data-design-component="notice"][data-tone="bad"] { border-left-color: var(--color-danger, #f87171); }
+  /* Native Home follows shared materials but retains the Plugin Manager blue brand. */
+  .native { --pm-accent: #3574c5; --pm-ink: var(--ph-obj-ink, #334256);
+    --pm-muted: var(--ph-muted, var(--ph-obj-muted, #5d6877)); --pm-card: var(--ph-obj-bg, rgba(245,247,250,.84));
+    --pm-line: var(--ph-obj-border, rgba(114,134,159,.24)); --pm-raised: var(--ph-raised, rgba(224,232,240,.54));
+    color: var(--pm-ink); display:grid; gap:14px; }
+  :host([data-theme="dark"]) .native { --pm-accent: #86baf7; --pm-ink: var(--ph-obj-ink,#e4e7ed);
+    --pm-muted: var(--ph-muted,var(--ph-obj-muted,#bdc4d0)); --pm-card: var(--ph-obj-bg,rgba(55,61,69,.86));
+    --pm-line: var(--ph-obj-border,rgba(177,191,207,.22)); --pm-raised: var(--ph-raised,rgba(86,98,114,.22)); }
+  :host([data-native]) { background:transparent; color:inherit; padding:clamp(10px,2.5vw,24px); }
+  .native header { margin:0; gap:8px; display:flex; align-items:center; justify-content:space-between; }
+  .native h1 { color:var(--pm-ink); font-weight:680; font-size:clamp(20px, 4vw, 28px); letter-spacing:-.025em; }
+  .native h2 { color:var(--pm-ink); font-size:15px; text-transform:none; letter-spacing:0; }
+  .native p { color:var(--pm-muted); overflow-wrap:anywhere; margin:0; }
+  .native .tabs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; margin:0; }
+  .native button, .native input, .native select { border-radius:var(--glass-radius-button,12px); border:1px solid var(--pm-line);
+    background:var(--pm-card); color:var(--pm-ink); font:inherit; min-height:44px; touch-action:manipulation; cursor:pointer; }
+  .native button { padding:10px; }
+  .native button:disabled { opacity:.55; cursor:not-allowed; }
+  .native button:focus-visible, .native input:focus-visible, .native select:focus-visible { outline:2px solid var(--pm-accent); outline-offset:2px; }
+  .native .tab { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:5px; padding:8px 2px; font-size:12px; border-color:transparent; background:transparent; }
+  .native .tab[aria-selected="true"] { background:var(--pm-raised); color:var(--pm-accent); border:1px solid var(--pm-line); }
+  .native .panel { border:1px solid var(--pm-line); border-radius:var(--glass-radius-card,18px); padding:14px; margin:0; background:var(--pm-card);
+    box-shadow:0 5px 18px rgba(54,70,93,.07); backdrop-filter:blur(14px); }
+  .native .row { margin:0; gap:8px; }
+  .native .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr)); gap:8px; }
+  .native .tile { display:grid; gap:5px; text-align:left; padding:13px; background:var(--pm-card); min-height:100px; overflow-wrap:anywhere; }
+  .native .tile strong { font-size:15px; font-weight:640; line-height:1.25; }
+  .native .tile small { font-size:12px; color:var(--pm-muted); }
+  .native .glyph { display:inline-flex; align-items:center; justify-content:center; color:var(--pm-accent); font-size:21px; line-height:1; }
+  .native .tile .glyph { justify-content:flex-start; font-size:23px; }
+  .native .icon-btn { width:44px; display:grid; place-items:center; }
+  .native .summary { display:grid; gap:10px; }
+  .native .summary output { font-size:30px; font-variant-numeric:tabular-nums; color:var(--pm-accent); letter-spacing:-.04em; font-weight:700; }
+  .native .summary details { border-top:1px solid var(--pm-line); padding-top:10px; }
+  .native summary { cursor:pointer; min-height:44px; padding:10px 0; }
+  .native ul { margin:6px 0; padding-left:20px; overflow-wrap:anywhere; }
+  .native .notice { padding:12px; border:1px solid var(--pm-line); border-radius:var(--glass-radius-button,12px); background:var(--pm-card); color:var(--pm-ink); }
+  .native .notice[role="alert"] { border-inline-start:3px solid #cf795e; }
+  .native .primary { background:var(--pm-raised); color:var(--pm-accent); font-weight:650; }
+  @media (prefers-reduced-motion:no-preference) { .native .tile, .native .tab { transition:background-color .18s,color .18s,transform .18s; } .native button:active { transform:scale(.98); } }
   @media (max-width: 600px) {
     :host { padding: 12px; }
     .studio-grid { grid-template-columns: 1fr; }
@@ -119,6 +159,9 @@ class PluginManagerHome extends HTMLElement {
     this._createDescription = "";
     this._createLocalOnly = false;
     this._createOutput = null;
+    this._composeGoal = "";
+    this._composeOwner = "";
+    this._composePreview = null;
 
     this._appName = "";
     this._appTemplate = "ssss-app";
@@ -138,8 +181,11 @@ class PluginManagerHome extends HTMLElement {
   }
 
   set host(value) {
+    if (this._unsubScope) { this._unsubScope(); this._unsubScope = null; }
+    this._nativeEpoch = (this._nativeEpoch || 0) + 1;
     if (this._unsubTheme) { this._unsubTheme(); this._unsubTheme = null; }
     this._host = value;
+    this.toggleAttribute("data-native", this.nativeMode);
     if (value?.surface?.theme) {
       const t = value.surface.theme();
       this.dataset.theme = t?.darkMode ? "dark" : "light";
@@ -149,7 +195,75 @@ class PluginManagerHome extends HTMLElement {
         this.dataset.theme = next?.darkMode ? "dark" : "light";
       });
     }
-    this.load();
+    // A Remote host resolves node/account/workspace before permitting reads.
+    // Do not dispatch legacy dashboard mutations through that read-only bridge.
+    if (this.nativeMode) {
+      this._unsubScope = value.onScopeChange(next => this.nativeScopeChanged(next));
+      this.nativeScopeChanged(value.scope);
+    } else {
+      this.load();
+    }
+  }
+
+  get nativeMode() {
+    return typeof this._host?.onScopeChange === "function" && !!this._host.scope;
+  }
+
+  nativeScopeChanged(scope) {
+    this._nativeEpoch = (this._nativeEpoch || 0) + 1;
+    this._native = { scope, plugins: [], audit: null, report: null, selected: null, composition: null, loading: false, error: null, query: "", owner: "" };
+    this.tab = "installed";
+    if (scope?.status === "ready") this.nativeLoad();
+    else this.paint();
+  }
+
+  async nativeRead(command, args, apply) {
+    const state = this._native;
+    const epoch = this._nativeEpoch;
+    if (!state || state.scope?.status !== "ready" || state.loading) return;
+    state.loading = true;
+    state.error = null;
+    this.paint();
+    try {
+      const result = await this._host.run(command, args);
+      if (epoch !== this._nativeEpoch) return;
+      if (!result || (result.ok === false && result.error)) throw new Error("The owner did not return a successful result.");
+      apply(result);
+    } catch (error) {
+      if (epoch === this._nativeEpoch) state.error = error?.message || "The selected owner could not be reached.";
+    } finally {
+      if (epoch === this._nativeEpoch) { state.loading = false; this.paint(); }
+    }
+  }
+
+  nativeLoad() {
+    return this.nativeRead("home-inventory", ["--json"], result => {
+      if (!Array.isArray(result.plugins)) throw new Error("Installed inventory unavailable.");
+      this._native.plugins = result.plugins;
+    });
+  }
+
+  nativeDiscover() {
+    return this.nativeRead("home-inventory", ["--catalog", "--json"], result => {
+      if (!Array.isArray(result.plugins)) throw new Error("Catalog unavailable.");
+      this._native.report = result.plugins;
+    });
+  }
+
+  nativeAudit() {
+    return this.nativeRead("home-health", ["--json"], result => {
+      if (!Number.isFinite(result.total) || !Number.isFinite(result.compliant)) throw new Error("Audit unavailable.");
+      this._native.audit = result;
+    });
+  }
+
+  nativeCompose() {
+    const owner = this._native.owner;
+    // A selected installed plugin ID is the only composition argument forwarded.
+    if (!/^[a-z][a-z0-9-]{1,62}$/.test(owner) || !this._native.plugins.some(p => p.id === owner)) return;
+    return this.nativeRead("home-compose", ["--owner", owner, "--json"], result => {
+      this._native.composition = result;
+    });
   }
 
   get host() {
@@ -157,11 +271,14 @@ class PluginManagerHome extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._nativeEpoch = (this._nativeEpoch || 0) + 1;
+    if (this._unsubScope) { this._unsubScope(); this._unsubScope = null; }
     if (this._unsubTheme) { this._unsubTheme(); this._unsubTheme = null; }
   }
 
   connectedCallback() {
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    if (this.nativeMode && !this._unsubScope) this.host = this._host;
     this.paint();
   }
 
@@ -273,6 +390,16 @@ class PluginManagerHome extends HTMLElement {
       this._loading = false;
       this.paint();
     }
+  }
+
+  async previewCompositionAction() {
+    const goal=this._composeGoal.trim(), owner=this._composeOwner.trim();
+    if(!goal&&!owner) {this._error="Describe a goal or enter an owner plugin ID.";this.paint();return;}
+    const args=["--json"];
+    if(goal) args.push("--goal",goal);
+    if(owner) args.push("--owner",owner);
+    const res=await this.runAction("Composition preview","composition-preview",args);
+    if(res && typeof res==="object") {this._composePreview=res;this.paint();}
   }
 
   async createPluginAction() {
@@ -580,6 +707,36 @@ class PluginManagerHome extends HTMLElement {
     ]);
   }
 
+  renderCompositionPanel() {
+    const r=this._composePreview;
+    const versionLabel=s=>s.bundledVersion ? "Bundled baseline "+s.bundledVersion+" · installed "+(s.installedVersion||s.version||"unavailable") : "External dependency · pin "+(s.externalPin||"unavailable");
+    return el("section",{class:"panel"},[
+      el("h2",{text:"Compose a bespoke workflow"}),
+      el("p",{class:"muted",text:"Preview existing capabilities and required versions before creating a plugin or workflow-only Home. No commands are run or installed."}),
+      el("div",{class:"row"},[
+        el("label",{},["Goal",el("input",{type:"text",value:this._composeGoal,placeholder:"Research and produce a documentary",oninput:e=>{this._composeGoal=e.target.value;}})]),
+        el("label",{},["Owner plugin (optional)",el("input",{type:"text",value:this._composeOwner,placeholder:"movie-director",oninput:e=>{this._composeOwner=e.target.value;}})]),
+      ]),
+      el("button",{component:"action-button",disabled:this._loading,text:"Preview capabilities",onclick:()=>this.previewCompositionAction()}),
+      r ? el("div",{},[
+        el("p",{class:"muted",text:r.ok===false ? "Preview unavailable." : r.status+" · "+r.inventory?.bundled+" bundled plugins / "+r.inventory?.plugins+" installed declarations. Provider readiness not tested."}),
+        ...(r.suggestions||[]).map(profile=>el("section",{component:"notice"},[
+          el("h3",{text:profile.label}),
+          ...profile.stages.map(s=>el("div",{component:"plugin-row"},[
+            el("div",{},[el("strong",{text:s.purpose}),el("p",{class:"mono",text:s.plugin+":"+s.operation+" · "+s.status+" · "+(s.effect||"unknown effect")}),el("p",{class:"muted",text:versionLabel(s)}),
+              s.authorizationRequired?el("span",{class:"chip",text:"Approval needed before action"}):null]),
+          ])),
+          ...profile.sourceProfiles.map(p=>el("div",{component:"plugin-row"},[
+            el("div",{},[el("strong",{text:p.purpose}),el("p",{class:"mono",text:p.sources.join(", ")}),el("p",{class:"muted",text:"Installed version "+(p.versionQualified?"qualified":"not qualified")+" · bundled version "+(p.bundledVersionQualified?"qualified":"not qualified")+" · minimum "+p.minimum})]),
+          ])),
+        ])),
+        el("p",{class:"muted",text:"Semantic discovery: "+(r.semantic?.status||"not requested")+" (retrieval only)"}),
+        ...(r.semantic?.matches||[]).map(s=>el("div",{component:"plugin-row"},[el("div",{},[el("strong",{text:s.command}),el("p",{class:"muted",text:versionLabel(s)+" · "+s.effect+" · "+(s.callable?"declared callable":"unavailable")+(s.authorizationRequired?" · approval needed before action":"")})])])),
+        el("p",{class:"muted",text:"Suggestions aren't an executable workflow. Validate an existing WorkflowHomeSpec plus explicit dependency requirements with composition-preview --spec."}),
+      ]):null,
+    ]);
+  }
+
   renderStudioWorkspace() {
     const brickPlugins = [...this._installedMeta.values()].filter((p) => p.brickReady).map((p) => p.id);
     const specPreview = this.buildPluginSpecPreview();
@@ -592,6 +749,7 @@ class PluginManagerHome extends HTMLElement {
     ].filter(Boolean).join(" ");
 
     return el("div", { class: "studio-grid" }, [
+      this.renderCompositionPanel(),
       el("section", { class: "panel" }, [
         el("h2", { text: "Create Plugin (PluginSpec v1 & 6 Archetypes)" }),
         el("div", { class: "row" }, [
@@ -686,6 +844,7 @@ class PluginManagerHome extends HTMLElement {
   renderAuditsWorkspace(audit) {
     return el("section", { class: "panel" }, [
       el("h2", { text: "Lifecycle, Visibility, Skill, Dependency & Dev Preview Audits" }),
+      el("p", { class: "muted", text: "Lifecycle coverage requires browser-eligible operations in page blocks. Explicit terminal-only operations stay in their owning CLI." }),
       el("div", { class: "row" }, [
         el("label", { style: "max-width:260px" }, [
           "Target Plugin (for Lifecycle & Dev Check)",
@@ -709,8 +868,107 @@ class PluginManagerHome extends HTMLElement {
     ]);
   }
 
+  renderNative() {
+    const state = this._native || {};
+    const ready = state.scope?.status === "ready";
+    const glyph = text => el("span", { class: "glyph", "aria-hidden": "true", text });
+    const refresh = () => this.tab === "discover" ? this.nativeDiscover() : this.tab === "audits" ? this.nativeAudit() : this.nativeLoad();
+    const header = el("header", {}, [
+      el("h1", { text: "Plugins" }),
+      el("button", { class: "icon-btn", title: "Refresh", "aria-label": "Refresh", disabled: !ready || state.loading, onclick: refresh }, [glyph("↻")]),
+    ]);
+    if (!ready) {
+      this.shadowRoot.replaceChildren(el("style", { text: STYLE }), el("div", {class:"native"}, [
+        header, el("div", { class: "notice", role: "status", text: state.scope?.status === "resolving" ? "Connecting…" : "Selected workspace unavailable." })
+      ]));
+      return;
+    }
+    const tabs = el("div", { class: "tabs", role: "tablist", "aria-label": "Plugin Manager" },
+      [["installed","▦","Installed"],["discover","⌕","Discover"],["compose","◇","Compose"],["audits","✓","Health"]].map(([id, icon, label]) =>
+        el("button", { class:"tab", role:"tab", "aria-selected":String(this.tab === id), disabled:state.loading,
+          onclick:() => {
+            this.tab = id; state.query = ""; state.selected = null;
+            if (id === "discover" && !state.report) this.nativeDiscover();
+            else if (id === "audits" && !state.audit) this.nativeAudit();
+            else this.paint();
+          } }, [glyph(icon), el("span",{text:label})])));
+    let body;
+    const permitted = this.tab === "installed" || this.tab === "discover";
+    if (permitted) {
+      const plugins = (this.tab === "installed" ? state.plugins : state.report || []);
+      const query = state.query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+      const matched = plugins.filter(p => query.every(term => [p.id,p.name,p.description,p.tier,...(p.use_cases || [])].join(" ").toLowerCase().includes(term)));
+      const tiles = () => el("div", { class:"tiles" }, matched.map(p =>
+        el("button", { class:"tile", onclick:()=> { state.selected=p; this.paint(); },
+          "aria-label": "Inspect " + (p.name || p.id) }, [
+            glyph(p.bundled ? "▦" : "◇"), el("strong", {text:p.name || p.id}),
+            el("small", {text: [p.bundled ? "Bundled" : p.installed ? "Installed" : "Catalog", p.version ? "v"+p.version : ""].filter(Boolean).join(" · ")})
+          ])));
+      const search = el("input", { type:"search", placeholder:"Find a plugin", "aria-label":"Find a plugin", value:state.query,
+        oninput:e=>{ state.query=e.target.value; this.paint(); } });
+      const selected = state.selected;
+      body = el("section", { class:"summary" }, [
+        el("div", { class:"row" }, [search, el("p", { text: matched.length+" plugins" })]),
+        selected ? el("section", { class:"panel summary" }, [
+          el("div", {class:"row"}, [el("h2",{text:selected.name||selected.id,style:"flex:1"}),el("button",{class:"icon-btn", "aria-label":"Close details",onclick:()=>{state.selected=null;this.paint();}},[glyph("×")])]),
+          el("p",{text:selected.description || "No description supplied."}),
+          el("p",{text:[selected.id,selected.license,selected.version&&"v"+selected.version].filter(Boolean).join(" · ")}),
+          el("details",{},[el("summary",{text:"Capabilities"}),el("ul",{},(selected.subcommands||[]).slice(0,30).map(cmd=>el("li",{text:typeof cmd==="string"?cmd:cmd.name||"Operation"})))]),
+          selected.installed ? el("button",{class:"primary",onclick:()=>{this.tab="compose";state.owner=selected.id;state.selected=null;this.paint();}},[glyph("◇")," Preview workflow"]) : null
+        ]) : null,
+        matched.length ? tiles() : el("p",{text:state.loading?"Loading…":"No matching plugins."})
+      ]);
+    } else if (this.tab === "compose") {
+      const composition = state.composition;
+      body = el("section",{class:"panel summary"}, [
+        el("h2",{text:"Workflow preview"}),
+        el("select",{"aria-label":"Owner plugin",onchange:e=>{state.owner=e.target.value;state.composition=null;this.paint();}},[
+          el("option",{value:"",selected:!state.owner,text:"Choose a plugin"}),
+          ...state.plugins.map(p=>el("option",{value:p.id,selected:p.id===state.owner,text:p.name||p.id}))
+        ]),
+        el("button",{class:"primary",disabled:state.loading||!state.owner,onclick:()=>this.nativeCompose(),text:"Preview capabilities"}),
+        composition ? el("div",{class:"summary"},[
+          el("p",{text:composition.status || "Preview complete"}),
+          ...(composition.suggestions||[]).map(profile=>el("details",{},[
+            el("summary",{text:profile.label || "Workflow"}),
+            el("ul",{},(profile.stages||[]).map(stage=>el("li",{text:[stage.purpose,stage.plugin,stage.status].filter(Boolean).join(" · ")})))
+          ])),
+          (composition.reuse||[]).length ? el("details",{},[el("summary",{text:"Declared dependencies"}),el("ul",{},composition.reuse.map(r=>el("li",{text:[r.plugin,r.operation,r.status].filter(Boolean).join(" · ")})))]) : null,
+          !(composition.suggestions||[]).length && !(composition.reuse||[]).length ? el("p",{text:"No declared workflow profile or dependency references for this owner."}) : null,
+          el("p",{text:"Preview only. Run changes in the owning CLI."})
+        ]) : null
+      ]);
+    } else {
+      const health = state.audit;
+      body = el("section",{class:"panel summary"},[
+        el("h2",{text:"Skill coverage"}),
+        health ? el("div",{class:"summary"},[
+          el("output",{text:health.compliant+" / "+health.total}),
+          el("p",{text:(health.staleCount||0)+" needing documentation updates"}),
+          (health.missing||[]).length ? el("details",{},[el("summary",{text:"Missing skills"}),el("ul",{},health.missing.map(p=>el("li",{text:p.id||"Unknown"})))]) : null,
+          (health.stale||[]).length ? el("details",{},[el("summary",{text:"Documentation to review"}),el("ul",{},health.stale.map(p=>el("li",{text:p.id||"Unknown"})))]) : null
+        ]) : el("p",{text:state.loading?"Checking…":"No audit yet."}),
+        el("button",{class:"primary",disabled:state.loading,onclick:()=>this.nativeAudit(),text:"Check skills"})
+      ]);
+    }
+    const active = this.shadowRoot.activeElement;
+    const filterFocused = active?.getAttribute("aria-label")==="Find a plugin";
+    const cursor = filterFocused ? [active.selectionStart, active.selectionEnd] : null;
+    this.shadowRoot.replaceChildren(el("style",{text:STYLE}),el("div",{class:"native"},[
+      header, tabs, state.error ? el("div",{class:"notice",role:"alert",text:"Unable to complete this read. Retry in the selected workspace."}) : null,
+      state.loading ? el("p",{role:"status",text:"Loading…"}) : null, body,
+      el("details",{class:"panel"},[el("summary",{text:"Manage plugins"}),el("p",{text:"Install, enable, remove, update and create through the owning CLI. This scoped Home previews and inspects only."})])
+    ]));
+    if (filterFocused) {
+      const replacement=this.shadowRoot.querySelector('input[aria-label="Find a plugin"]');
+      replacement?.focus({preventScroll:true});
+      try { replacement?.setSelectionRange(...cursor); } catch {}
+    }
+  }
+
   paint() {
     if (!this.shadowRoot) return;
+    if (this.nativeMode) { this.renderNative(); return; }
     const audit = this._audit;
     const ok = audit && audit.compliant === audit.total && !(audit.staleCount > 0);
     const pillState = this._error ? "bad" : !audit ? "warn" : ok ? "ok" : "warn";
@@ -744,8 +1002,8 @@ class PluginManagerHome extends HTMLElement {
     this.shadowRoot.replaceChildren(
       el("style", { text: STYLE }),
       header,
-      this._error ? el("div", { component: "notice", "data-tone": "bad", role: "alert", text: this._error }) : null,
-      this._notice ? el("div", { component: "notice", role: "status", text: this._notice }) : null,
+      ...(this._error ? [el("div", { component: "notice", "data-tone": "bad", role: "alert", text: this._error })] : []),
+      ...(this._notice ? [el("div", { component: "notice", role: "status", text: this._notice })] : []),
       tabs,
       body,
     );

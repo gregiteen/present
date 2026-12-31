@@ -1,9 +1,9 @@
 ---
 name: plugin-manager
-description: Autonomous plugin lifecycle manager for Present plugins (create, workflow-home, scaffold-app, search, publish, share, dev, install, update, refresh, info, library, vendor, audit-skills, audit-visibility, set-visibility, and audit-lifecycle).
+description: Autonomous plugin lifecycle manager for Present plugins (create, workflow-home, composition-preview, scaffold-app, search, publish, share, dev, install, update, refresh, info, library, vendor, audit-skills, audit-visibility, set-visibility, and audit-lifecycle).
 repo_scoped: false
 metadata:
-  version: "0.1.7"
+  version: "0.2.1"
 ---
 
 # Plugin Manager (`present plugin-manager` / `prsnt plugin-manager`)
@@ -41,7 +41,7 @@ Plugin Manager owns and enforces the complete end-to-end plugin lifecycle. Every
 9. **(i) Publish to the Present Plugin Store and share**: Publish via `present plugin-manager publish <id>` (never publish plugins to public npm) and share via `present plugin-manager share <id>`.
 10. **(j) Mesh fleet deployment and live browser verification**: Deploy across the Mesh fleet and verify live execution, rendered DOM, interactive links, and `390x844` / `1440x900` viewports via `present browser` (never rely on CLI `"ok": true` alone) before archiving the owning project.
 
-Run `present plugin-manager audit-lifecycle --path <checkout> --json` (or `--plugin <id> --json` / `--all --json`) to verify checkout readiness against these lifecycle gates. Add `--release-receipt <cq-uuid>` to require Code Quality's recorded exact committed Cloudroom release evidence.
+Run `present plugin-manager audit-lifecycle --path <checkout> --json` (or `--plugin <id> --json` / `--all --json`) to verify checkout readiness against these lifecycle gates. Explicit manifest `terminal_only: true` CLI operations do not require callable page-block coverage; they remain terminal-only and must be documented in the skill. Missing browser-eligible operations, malformed marker values, and invalid page blocks still fail. Safe documentary output references do not grant browser invocation. Add `--release-receipt <cq-uuid>` to require Code Quality's recorded exact committed Cloudroom release evidence.
 
 ## Mandatory Home Design and Functionality SOP
 
@@ -56,6 +56,10 @@ The native Plugin Home is the primary product surface for each plugin, not a sec
 - `present plugin-manager status --json` — list implemented subcommands.
 - `present plugin-manager create <id> [--tier core|open|commercial] [--archetype capability-app|service-connector|commercial-managed|bundled-core|brick-only|import-bridge|workflow-home] [--spec PATH] [--local-only] [--public]` — scaffold a new plugin from `PluginSpec v1` and canonical archetypes.
 - `present plugin-manager workflow-home <list|create|info|remove> [...] [--json]` — manage declarative workflow-only Homes.
+- `present plugin-manager home-inventory [--catalog] --json` — minimized offline plugin inventory for the scoped native Home; no network or user-supplied paths.
+- `present plugin-manager home-health --json` — minimized selected-owner skill audit counts and affected plugin IDs.
+- `present plugin-manager home-compose --owner ID --json` — installed-owner preview only; rejects paths, arbitrary spec files, unrelated flags and mutations.
+- `present plugin-manager composition-preview --goal "goal" [--owner ID] [--spec FILE| -] --json` — read-only suggestions and validation of existing WorkflowHomeSpec references and preview-only dependency requirements. Uses Composable CLI operation library and actual bundled versions. External dependencies need explicit pins; no workflow execution, installs, copies, or persistence.
 - `present plugin-manager scaffold-app <name> [--template ssss-app|nextjs|react|flask] [--bricks ID,...] [--check DIR] [--upgrade DIR] [--json]` — scaffold or verify a multi-brick standalone application.
 - `present plugin-manager search [query] [--tier core|open|commercial] [--channel installed|bundled|official|community|peer] [--bricks-only] [--offline] [--json]` — unified Model A discovery (zero social-proof sorting).
 - `present plugin-manager publish <id> [--path PATH] [--tag TAG] [--apply <revision>] [--json]` — fail-closed Model A publish gate (`audit-visibility` + `audit-lifecycle`, including Present Home clean-substrate isolation and Project Manager 5-doc verification).
@@ -69,3 +73,6 @@ The native Plugin Home is the primary product surface for each plugin, not a sec
 - `present plugin-manager dependency-migrate --plugin ID --checkout ABSOLUTE_PATH --json` — preview or apply shared dependency store migration.
 - `present plugin-manager dependency-finalize --plugin ID --json` — remove a recorded migration rollback after verifying the active shared owner.
 - `present plugin-manager list|info|library|refresh|install|update|available|peers|on|off|on-use|share|unshare|monetize|license|vendor` — manage installed, bundled, peer, toggled, monetized, licensed, and shared plugins across the Mesh.
+
+## New owner branding
+Create through Plugin Manager only. The managed scaffold includes an original local SVG, contrast-checked brand tokens and a limited read-only native Home (except explicit brick-only). It remains a scaffold, not a released product. If Core does not support the branding handshake, creation stops before side effects. Author the final owner Home and workflows under Project Manager.

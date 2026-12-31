@@ -22,6 +22,7 @@ import { initialMessagesState, sendMessage, listMessages, readMessage, ackMessag
 import { recordActivity, listActivity, readActivityChanges } from './coordination-activity.mjs';
 import { initialDependenciesState, addDependency, removeDependency, listDependencies, notifyDependents } from './coordination-dependencies.mjs';
 import { buildSessionSummary, retrieveSessionExcerpt, buildAgentChat } from './coordination-context.mjs';
+import { readHomeProjection } from './home-reader.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createRun, updateRun, listRuns, superviseRuns, needsHumanRuns, intakeSystemRun, notifyTerminalRun, normalizeCallerSession } from './run-supervisor.mjs';
 import { assertPlannedWork } from './plan-guard.mjs';
@@ -60,7 +61,12 @@ const [{ globalBrainDirFor, readBrainToggles, readRegisteredProjects }, { Plugin
 
 const scope = { repo: { type: 'string' }, project: { type: 'string' }, json: { type: 'boolean' } };
 const readScope = { ...scope, checkout: { type: 'string' }, here: { type: 'boolean' } };
+const editReviewOptions = { checkout: { type: 'string' }, task: { type: 'string' }, session: { type: 'string' }, claim: { type: 'string' }, paths: { type: 'string' }, json: { type: 'boolean' } };
 const commands = {
+  'edit-review': editReviewOptions,
+  'edit-review-ack': { ...editReviewOptions, digest: { type: 'string' } },
+  'home-summary': { json: { type: 'boolean' } },
+  'home-chat': { json: { type: 'boolean' }, 'repo-name': { type: 'string' }, 'project-name': { type: 'string' } },
   status: { ...readScope, 'no-telemetry': { type: 'boolean' }, 'include-archive': { type: 'boolean' }, compact: { type: 'boolean' } },
   'workspace-hold': { name: { type: 'string' }, json: { type: 'boolean' } },
   'workspace-exclude': { name: { type: 'string' }, json: { type: 'boolean' } },
@@ -423,6 +429,14 @@ export async function run(argv = []) {
       normalizedArgs.push(tok);
     }
     const { values, positionals } = parseArgs({ args: normalizedArgs, options: optSchema, allowPositionals: ['session', 'claim', 'msg', 'activity', 'deps', 'runs', 'learnings', 'compute'].includes(subcommand) });
+    if (subcommand === 'edit-review' || subcommand === 'edit-review-ack') {
+      const { reviewEdit, acknowledgeEditReview } = await import('./edit-review.mjs');
+      const input = { checkoutPath: localCheckout(values.checkout ?? process.cwd()), taskId: values.task,
+        sessionId: values.session, claimId: values.claim, paths: values.paths, digest: values.digest };
+      const result = await (subcommand === 'edit-review' ? reviewEdit(input) : acknowledgeEditReview(input));
+      console.log(JSON.stringify(result));
+      return;
+    }
     const bound = subcommand === 'run' ? values['max-tokens'] : undefined;
     if (subcommand === 'run' && bound !== undefined && (!values.objective?.trim() || values.background || !/^[1-9]\d*$/.test(bound)
         || !Number.isSafeInteger(Number(bound)))) {
@@ -493,6 +507,14 @@ export async function run(argv = []) {
     };
     if (['auto-advance', 'log', 'doc', 'compact', 'init-vault', 'verify', 'run', 'execute'].includes(subcommand) && selected.repo) assertNotHeld(selected.repo);
 
+    if (subcommand === 'home-summary' || subcommand === 'home-chat') {
+      // Native reads use only the current selected host/workspace; no remote fallback.
+      const active = detectCurrentRegisteredRepo(registry());
+      const currentRepo = active ? active.name || path.basename(active.path) : undefined;
+      const localRepos = discover(currentRepo ? { repo: currentRepo } : {});
+      console.log(JSON.stringify(readHomeProjection({repositories:localRepos,state:store.read(initialState()),identify,globalBrain:globalBrainDirFor(),chat:subcommand==='home-chat',repoName:values['repo-name'],projectName:values['project-name'],currentRepo})));
+      return;
+    }
     if (subcommand === 'board' && values.chat && !selected.repo) throw new Error('Agent Chat requires --repo or --here.');
     let chatSync = null;
     const hasLocalRegisteredRepos = () => registry().some(r => r.enabled && typeof r.path === 'string' && fs.existsSync(r.path));
@@ -2453,7 +2475,8 @@ export async function run(argv = []) {
     }
     if (subcommand === 'run' && values.execute && !values.once && !values.background && !result.complete) process.exitCode = 2;
   } catch (error) {
-    if (json) console.log(JSON.stringify({ ok: false, plugin: 'project-manager', error: error.message }));
+    if (subcommand === 'home-summary' || subcommand === 'home-chat') console.log(JSON.stringify({ ok:false, error:'Selected project scope is unavailable.' }));
+    else if (json) console.log(JSON.stringify({ ok: false, plugin: 'project-manager', error: error.message }));
     else console.error(`Project Manager: ${error.message}`);
     process.exitCode = 1;
   }
