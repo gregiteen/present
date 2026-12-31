@@ -40,6 +40,7 @@ import { agentDir as configAgentDir, brainDir as configBrainDir, port as configP
 import { getDaemonStatus, getRuntimeDaemonObservation, ensureDaemonRunning, clearStaleDaemonLock } from '../core/daemon-control.mjs';
 import { runtimeHealthFields, PEER_PROBE_HEADER } from '../core/startup-health.mjs';
 import { deploymentHealth } from '../core/running-server.mjs';
+import { reviewedPluginReleaseHealth, reviewedPluginStageAdmission, reviewedPluginStageNeedsBody, reviewedPluginReleaseMode } from '../core/plugin-release-runtime.mjs';
 import { closeHostEventStreams } from '../core/host-events.mjs';
 import { parseRequestBody } from './request-body.mjs';
 
@@ -136,6 +137,10 @@ let tunnelProcess = null;
 // ─── App ────────────────────────────────────────────────────────────────────────
 
 const app = express();
+// The downstream signed authority middleware remains unchanged.
+const parseReviewedCatalog=express.json({limit:'8kb',strict:true});
+app.use((req,res,next)=>reviewedPluginStageNeedsBody(req)?parseReviewedCatalog(req,res,next):next());
+app.use(reviewedPluginStageAdmission);
 app.disable('x-powered-by');
 // Keep embedded owner code from navigating its frame to an external origin.
 app.use((_req, res, next) => { res.setHeader('Content-Security-Policy', "frame-src 'self'; object-src 'none'; base-uri 'self'"); next(); });
@@ -242,7 +247,8 @@ setTimeout(warmDaemonObservation, 3000).unref();
 // Identity only, for a deploy telling one instance from another. /health forks and reads
 // the disk, so it can take seconds under load; this does neither.
 app.get('/health/deployment', requireAuthOrLocal, (_req, res) => {
-  res.json(deploymentHealth({ name: PACKAGE_NAME, version: PACKAGE_VERSION, port: PORT }));
+  const observed = reviewedPluginReleaseHealth(deploymentHealth({ name: PACKAGE_NAME, version: PACKAGE_VERSION, port: PORT }));
+  res.status(observed.status === 'ok' ? 200 : 503).json(observed);
 });
 
 app.get('/health', requireAuthOrLocal, async (req, res) => {
@@ -1046,7 +1052,7 @@ if (HOST !== '127.0.0.1' && HOST !== '0.0.0.0') {
   });
 
   // Unified Background Daemon Auto-Start & Watchdog
-  if (process.env.DISABLE_DAEMON !== 'true' && nodeEnv !== 'test') {
+  if (!reviewedPluginReleaseMode() && process.env.DISABLE_DAEMON !== 'true' && nodeEnv !== 'test') {
     // 1. Auto-start on boot
     ensureDaemonRunning()
       .then((pid) => {
@@ -1071,12 +1077,12 @@ if (HOST !== '127.0.0.1' && HOST !== '0.0.0.0') {
     
     // Unref the interval so it doesn't block process shutdown
     daemonWatchdogInterval.unref();
-  } else if (nodeEnv !== 'test') {
+  } else if (nodeEnv !== 'test' && !reviewedPluginReleaseMode()) {
     clearStaleDaemonLock();
   }
 
   // ─── Cloudflare Tunnel Auto-Start ───
-  (async () => {
+  if (!reviewedPluginReleaseMode()) (async () => {
     try {
       const configDir = path.join(configBrainDir, 'config');
       const configFile = path.join(configDir, 'wizard-config.json');

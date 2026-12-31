@@ -204,6 +204,9 @@ function assertMaintenanceIdle(ctx, brainDir) {
 
 export async function stage(input, ctx) {
   const { version, slot, operationKey } = input;
+  // The package runner has no verified same-version owner promotion, rollback or
+  // signed HTTP acceptance binding. Never mistake package health for a plugin-only release.
+  if (input.releaseData?.pluginSet !== undefined) throw new Error('Plugin-set release requires the verified plugin owner stage/promotion binding; nothing was changed.');
   const deploymentId = `${ctx.pkg.name}@${version}`;
   const receipt = (state) => ({ operationKey, verified: true, isolated: true, slot, version, deploymentId, port: state.bridgePort, healthUrl: state.healthUrl });
   if (ctx.pkg.version !== version) throw new Error(`This install is ${ctx.pkg.version}. Install ${ctx.pkg.name}@${version} on this host, then stage again.`);

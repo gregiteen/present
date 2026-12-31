@@ -5,6 +5,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { discoverPlugins, resolvePluginFile, globalPluginsDir, validatePluginManifest, PACKAGE_ROOT } from './plugin-loader.mjs';
 import { pluginActivation } from './plugin-state.mjs';
+import { recordReviewedPluginRouter, recordReviewedPluginModule } from './plugin-release-runtime.mjs';
 import { logger } from './logger.mjs';
 import { events } from './host-events.mjs';
 export { events };
@@ -61,7 +62,9 @@ export async function loadPluginModule(id, name, { activeRequired = false, requi
   process.env.TR_PACKAGE_ROOT = PACKAGE_ROOT;
   const file = resolvePluginFile(plugin.dir, relative);
   // A file URL is unambiguous on every platform and under every module loader.
-  return import(pathToFileURL(file).href);
+  const module = await import(pathToFileURL(file).href);
+  recordReviewedPluginModule({ id, name, relative, actualFile: file, module });
+  return module;
 }
 
 const statStamp = (file) => {
@@ -267,6 +270,7 @@ export async function loadPluginRouters({ projectRoot = process.cwd(), discover 
         new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Plugin router module load timed out')), loadTimeoutMs); }),
       ]);
       if (typeof module.default !== 'function') throw new Error('router must export middleware');
+      recordReviewedPluginRouter({ id: plugin.id, relative, actualFile: file, middleware: module.default });
       return { module, file, stamp };
     } catch {
       logger.warn('plugin-runtime', `Plugin ${plugin.id} router unavailable`);
