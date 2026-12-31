@@ -754,7 +754,7 @@
   "project-manager/portfolio.mjs": "c15c928cf36174f51e965ce7dc57a14e352c612184af5003dcd6f85ee989182f",
   "project-manager/presence-hook.mjs": "9b7433ef6ec59494fa5268f70e75210a4ed85a6096eca597586dcddbe0fcfd8c",
   "project-manager/provision.mjs": "ea0787a5dd402fca71759675e48a97302a4c784fe3257c249d10d41ade2d18a8",
-  "project-manager/recommendations.mjs": "84ddbb13608e783e6b8ec3a574f83d44de7ceb41e62ce11d58cd9fe526794e24",
+  "project-manager/recommendations.mjs": "f626b86b71eedeb9670c84cd8522001049100a596d6d5ecb9486e8beb4d7aa12",
   "project-manager/run-supervisor.mjs": "fe4954f89cecbd5f7af1573fb8daa79db34c7c8924381f1208675623d1a2465a",
   "project-manager/skills/project-manager/SKILL.md": "46541da2a4a592e7fb3208f5b86f8ebefb89aba80057e30b25e7f89ac4322f17",
   "project-manager/task-graph.mjs": "2be270efb47e39fcd2eb69e7206426853ccd40fa0be6ea2d963881b2b62933c2",
