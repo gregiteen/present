@@ -27,13 +27,13 @@ typography:
     fontWeight: 650
     letterSpacing: 0.06em
 rounded:
-  sm: 4px
-  md: 8px
+  sm: 14px
+  md: 20px
 spacing:
   sm: 8px
   md: 16px
   lg: 24px
-  touch: 44px
+  touch: 48px
 components:
   source-note:
     backgroundColor: "{colors.surface}"
@@ -79,3 +79,7 @@ A source note supports one research decision. Desk labels distinguish query, res
 ## Do's and Don'ts
 
 Show real result counts and distinguish partial engine responses from empty searches. Render external excerpts as text. Save findings through the explicit owner command.
+
+## Archive discoverability
+
+Source Desk fetches the public archive catalog through its owning CLI. Choose one source or a bounded archive fan-out. Show provider-specific errors separately from empty results; preserve canonical record links and reported rights. Keep the configured instance and archive-source search modes distinct.

@@ -1,7 +1,7 @@
 ---
 name: auth
 description: "Encrypted credentials, repository bindings, dashboard sign-in and access across brains and machines."
-version: 1.3.22
+version: 1.3.26
 repo_scoped: false
 ---
 
@@ -76,6 +76,25 @@ The native `profile-grants` module exports `createDelegatedVoiceGrants` for trus
 
 Trusted native hosts may use the `checkpoint-witness-signer` runtime module. `provisionCheckpointWitnessKey` requires an explicit authorized node/workspace binding, creates a locally held ML-DSA-87 key once and returns only public key and pin. `createCheckpointWitnessSigner` verifies domain-separated receipt shape, current durable head, exact workspace, pin and live custody authorization. The purpose-specific encrypted compartment is excluded from the ordinary Auth inventory, Mesh grants and environment export; normal master-password rotation includes it. Do not copy the compartment across nodes or claim protection against root. Production provisioning requires independent administrative custody and an authorized host lifecycle. No agent-facing private-key export or generic sign endpoint.
 
+## Non-speech media approval signer
+
+The native host-only `media-approval-signer` module signs exact scoped non-speech media approvals with an independently configured, purpose-bound, pinned existing Auth signing key. Require a verified dashboard owner session, fresh passkey step-up, an exact request digest and time-limited literal `media:approve` grant; recheck current grant, project policy and approval before signing. Do not reuse a speech or phone signer, expose a generic sign endpoint, provision a key automatically, or issue a provider approval from an agent CLI. Independent provider enforcement and owner SSSS reservation/settlement remain separate.
+
 ## Service credential custody
 
 The `service-credential-custody` runtime module provides a reviewed exact-scope plan and a native owner capability for verified administrative hosts. The key is initially revoked/pending, the named encrypted project-bound credential is created without replacement, and only matching readback and current issuer authority permit activation. No credential value is returned. A rejected or interrupted attempt remains revoked; a leftover encrypted reference must be reviewed before recovery. This is not an unattended CLI, browser, or agent issuance endpoint. The host must supply independently verified operator approval tied to the exact plan digest.
+
+## Use-only credential custody (native contract)
+
+Run `present auth use-only status --json` to inspect readiness; it never reads credentials. The `use-only-broker` module implements a fixed GitHub rate-limit GET with exact HTTPS origin, verified principal/project, explicit short grant and revocation checks, no redirects, bounded response and redacted audit. Only explicitly separate use-only custody is eligible. Separate `use-only-custody` is fixture-qualified: an independent 32-byte host key, private directory, encrypted file, one-time owner approval bound by keyed commitment, create-only collision policy, and redacted receipt. Production key provider, owner approval ledger, and host binding are not provisioned; no live execution or import command is exposed. Chrome's CSV preview parser is synthetic-tested validation only; never paste a password export into chat, upload it, or import it into the ordinary exportable secrets store. Legacy compatibility remains unchanged and cannot be described as use-only.
+
+Use `present auth use-only-qualify --json` to run an isolated synthetic native HTTP service with real scoped PAT middleware, signed exact owner approval, SSSS grant/approval persistence and one-use replay protection across two child processes. No real credentials, permanent listener, provider request or production grant is created. The native service/router are available to a trusted host, but no production route is mounted until independent OS/key authority and owner enrollment are configured and validated.
+
+## Mesh metadata enrollment approval (prototype only)
+
+The unregistered dedicated host adapter binds a short-lived ML-DSA-87 signed approval to an exact Mesh media metadata batch, independently verified node observations and owner workspace. It requires a verified direct dashboard passkey step-up, exact request digest, purpose scope and live host authorization. The owner-private immutable canonical SSSS create-only receipt prevents batch replay. No real key provisioning, exposed signer endpoint, root enrollment or bytes/copy/playback authority. Do not use other approval purposes or device presence as consent. Production host key custody, node identity and event signing must be independently qualified before mounting any workflow.
+
+## Fixed private realtime configuration approval (host only)
+The registered native module `realtime-config-approval` provides a narrowly scoped, disabled-by-default owner ceremony for a single existing-account private ElevenLabs realtime agent configuration. It requires an independently configured trusted host, actual signed direct dashboard cookie, exact current owner grant, dynamic profile/persona plan and account, pinned HTTPS origin/RP, fresh owner-verified passkey, ML-DSA-87 signer pin and canonical create-only SSSS receipt. No password fallback, PAT/mesh auto-session, caller-selected authority, generic signing API, provider response, paid call or credential output. A changed plan cannot re-reserve the same configuration. No route, grants, production signer, account transport or enrollment are provisioned by this module; do not represent fixture qualification as live readiness. User review and one fresh passkey are only requested once a real host is configured and qualified.
+
+Mesh enrollment approval prototype: same-timestamp identical create-only SSSS writes can be idempotently reported successful by more than one caller. Each consumption attempt must generate a distinct immutable admission nonce and compare exact persisted receipt metadata against that attempt; an existing receipt or failed/mismatched readback grants no admission. The adapter remains unregistered and nonactivated, with no live enrollment capability until independently verified owner and node policy, protected signer, and execution gates are satisfied.

@@ -1,200 +1,46 @@
-const views = { query: 'Search', categories: 'Categories', deep: 'Research', health: 'Health', engines: 'Engines', stats: 'Engine statistics', config: 'Settings' };
-
-function sourceAddress(value) {
-  try {
-    const url = new URL(value);
-    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) {
-      return (url.origin + url.pathname).slice(0, 240);
-    }
-  } catch { /* Invalid external URL. */ }
-  return '';
+const labels={web:'Web',images:'Images',footage:'Footage',audio:'Audio metadata',documents:'Documents'};
+const glyph={web:'M3 5h18v14H3zM3 9h18',images:'M3 4h18v16H3zM3 16l5-5 4 4 3-3 6 6',footage:'M3 5h18v14H3zM10 9l6 3-6 3z',audio:'M3 12h2l2-6 3 12 3-14 3 16 2-8h3',documents:'M6 3h9l3 3v15H6zM9 10h6M9 14h6'};
+function icon(d){const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('aria-hidden','true');const p=document.createElementNS(svg.namespaceURI,'path');p.setAttribute('d',d);svg.append(p);return svg;}
+function safeLink(value){try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password?u.href:null;}catch{return null;}}
+class CreativeSearchHome extends HTMLElement{
+ _host=null;_state='resolving';_key=null;_epoch=0;_pending=null;_catalog=[];_unsub=null;_unsubTheme=null;
+ set host(value){this._unsub?.();this._unsubTheme?.();this.cancel();this._host=value||null;this._state='resolving';this._key=null;this._epoch++;this.bind();}
+ get host(){return this._host;}
+ theme(t){this.setAttribute('data-theme',(t?.darkMode===true||t==='dark')?'dark':'light');}
+ $(id){return this.shadowRoot.getElementById(id);}
+ connectedCallback(){
+  if(!this.shadowRoot){
+   this.attachShadow({mode:'open'}).innerHTML=`
+   <style>
+   :host{display:block;min-width:0;box-sizing:border-box;background:var(--ph-stage-bg,#eee9ea);color:var(--ph-obj-ink,#382431);font:15px/1.4 system-ui,sans-serif;--accent:#773b54;--muted:var(--ph-muted,#685763);--paper:var(--ph-obj-bg,#faf5f6);--border:var(--ph-obj-border,#cdb8c0)}
+   :host([data-theme=dark]){--accent:#c487a2;--muted:var(--ph-muted,#d2c0cb);--paper:var(--ph-obj-bg,#40383e);--border:var(--ph-obj-border,#71656d)}
+   main{min-width:0;max-width:880px;margin:auto;padding:clamp(10px,3vw,24px);box-sizing:border-box}header{display:flex;align-items:center;gap:10px;margin-bottom:14px}header img{width:42px;height:42px;object-fit:contain}h2{margin:0;font:700 25px/1.1 Georgia,serif}
+   form{display:grid;grid-template-columns:minmax(0,1fr) 52px;gap:8px;margin-bottom:10px}input,button,select{font:inherit;min-height:48px;min-width:0;max-width:100%;border:1px solid var(--border);background:var(--paper);color:inherit;border-radius:var(--glass-radius-button,14px);box-sizing:border-box;padding:8px 11px}input::placeholder{color:var(--muted)}button{cursor:pointer}button:disabled{opacity:.5;cursor:default}button[aria-pressed=true],.primary{background:#773b54;color:#fff;border-color:#773b54}.primary{display:grid;place-items:center;min-height:52px}
+   button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+   .filters{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:8px 0}.filters button{display:grid;place-items:center;padding:5px;min-height:48px}.filters span{font-size:10px;white-space:nowrap}.engine{display:flex;align-items:center;gap:8px;margin:8px 0}.engine select{flex:1;width:100%;font-size:13px}.status{font-size:13px;min-height:1.3em;color:var(--muted);margin:10px 0}.results{list-style:none;padding:0;margin:0;display:grid;gap:8px}.card{min-width:0;display:grid;grid-template-columns:40px minmax(0,1fr) 42px;gap:9px;align-items:start;padding:12px;border:1px solid var(--border);background:var(--paper);border-radius:var(--glass-radius-card,20px)}.card .type{display:grid;place-items:center;width:38px;height:38px;color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);border-radius:12px}.card h3{font-size:15px;margin:0;overflow-wrap:anywhere}.card p{font-size:12px;line-height:1.3;color:var(--muted);margin:5px 0;overflow-wrap:anywhere}.card .rights{color:var(--accent);font-weight:600}.open{display:grid;place-items:center;border-radius:12px;min-width:42px;height:44px;border:1px solid var(--border);color:var(--accent)}.context{grid-column:2/-1;display:flex;gap:6px;flex-wrap:wrap}.context[hidden]{display:none}.context button,.context a{font-size:12px}.ctxlink{color:var(--accent)}.detail{font-size:11px}
+   @media(max-width:350px){.filters span{font-size:9px}.filters button{padding:3px}.card{grid-template-columns:32px minmax(0,1fr) 40px;padding:9px;gap:6px}.card .type{width:30px;height:30px}}
+   @media(prefers-reduced-motion:no-preference){button{transition:background .15s,transform .15s}button:active{transform:scale(.97)}}
+   </style>
+   <main><header><img src="/api/plugins/creative-search/logo" alt="" width="42" height="42"><h2>Creative Search</h2></header>
+   <form id="form"><input id="query" aria-label="Search query" placeholder="Search…" maxlength="300" autocomplete="off"><button class="primary" id="submit" type="submit" aria-label="Search" title="Search"></button></form>
+   <div class="filters" id="filters" aria-label="Media type"></div>
+   <div class="engine"><label for="engine" class="detail">Engine</label><select id="engine" aria-label="Search engine"><option value="auto">Auto · public sources</option></select></div>
+   <p class="status" role="status" id="status">Connecting…</p><ol class="results" id="results" aria-label="Search results"></ol></main>`;
+   this.$('submit').append(icon('M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM15 15l6 6'));
+   this._type='web';for(const [id,label] of Object.entries(labels)){const b=document.createElement('button');b.type='button';b.dataset.type=id;b.setAttribute('aria-label',label);b.setAttribute('aria-pressed',String(id==='web'));const s=document.createElement('span');s.textContent=id==='audio'?'Audio':label;b.append(icon(glyph[id]),s);b.addEventListener('click',()=>this.setType(id));this.$('filters').append(b);}
+   this.$('form').addEventListener('submit',e=>{e.preventDefault();if(this._pending)this.cancel(true);else void this.search();});
+   this.$('engine').addEventListener('change',()=>{this.cancel();this.$('results').replaceChildren();this.$('status').textContent='Ready to search.';});
+  }this.bind();
+ }
+ disconnectedCallback(){this._unsub?.();this._unsubTheme?.();this.cancel();this._epoch++;}
+ bind(){if(!this.isConnected||!this.shadowRoot)return;this._unsub?.();this._unsubTheme?.();const host=this.host;this.theme(host?.surface?.theme?.());this._unsubTheme=host?.surface?.onThemeChange?.(t=>this.theme(t));const changed=state=>{if(!this.isConnected||host!==this.host)return;const ready=state?.status==='ready'&&typeof host?.creativeSearchQuery==='function'&&typeof host?.creativeSearchCatalog==='function';const key=state?.key||null,next=ready?'ready':state?.status==='resolving'?'resolving':'unavailable';if(this._state===next&&this._key===key){this.$('submit').disabled=!ready;return;}this.cancel();this._epoch++;this._key=key;this._state=next;this._catalog=[];this.$('results').replaceChildren();this.setEngines();this.$('submit').disabled=!ready;this.$('status').textContent=ready?'Ready to search.':state?.status==='resolving'?'Connecting…':'Search unavailable in this selection.';if(ready)void this.loadCatalog();};this._unsub=host?.onScopeChange?.(changed);changed(host?.scope);}
+ async loadCatalog(){const epoch=this._epoch;try{const data=await this.host.creativeSearchCatalog();if(epoch!==this._epoch)return;if(data?.ok&&Array.isArray(data.mediaTypes)){this._catalog=data.mediaTypes;this.setEngines();}}catch{/* Search remains available with typed auto default. */}}
+ setEngines(){const select=this.$('engine');const prior=select.value;select.replaceChildren(new Option('Auto · public sources','auto'));const engines=this._catalog.find(v=>v.id===this._type)?.engines||[];for(const e of engines)if(typeof e?.id==='string'&&typeof e?.label==='string')select.add(new Option(e.label,e.id));if([...select.options].some(o=>o.value===prior))select.value=prior;}
+ setType(id){if(!labels[id])return;this.cancel();this._type=id;this.$('results').replaceChildren();this.setEngines();for(const b of this.$('filters').children)b.setAttribute('aria-pressed',String(b.dataset.type===id));this.$('status').textContent=this._state==='ready'?'Ready to search.':'Search unavailable in this selection.';}
+ cancel(notice=false){if(this._pending){this._pending.abort();this._pending=null;}if(this.shadowRoot){const b=this.$('submit');b.setAttribute('aria-label','Search');b.title='Search';b.replaceChildren(icon('M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM15 15l6 6'));if(notice)this.$('status').textContent='Search cancelled.';}}
+ async search(){if(this._state!=='ready'||this._pending)return;const query=this.$('query').value.trim();if(!query){this.$('status').textContent='Enter a search.';this.$('query').focus();return;}const epoch=this._epoch,controller=new AbortController();this._pending=controller;const b=this.$('submit');b.setAttribute('aria-label','Cancel search');b.title='Cancel search';b.replaceChildren(icon('M5 5l14 14M19 5L5 19'));this.$('results').replaceChildren();this.$('status').textContent='Searching…';
+ try{const data=await this.host.creativeSearchQuery({query,mediaType:this._type,engineId:this.$('engine').value},{signal:controller.signal});if(epoch!==this._epoch||this._pending!==controller)return;if(!Array.isArray(data?.results))throw Error();this.render(data);this.$('status').textContent=data.results.length?data.results.length+' results'+(data.status==='degraded'?' · some sources unavailable':''):data.ok===false?'Search source unavailable.':'No results.';}catch{if(epoch===this._epoch&&this._pending===controller)this.$('status').textContent='Search source unavailable.';}finally{if(this._pending===controller)this.cancel();}}
+ render(data){const rows=data.results.slice(0,12).map(row=>{const li=document.createElement('li');li.className='card';const type=document.createElement('span');type.className='type';type.append(icon(glyph[row.mediaType]||glyph.web));const body=document.createElement('div');const h=document.createElement('h3');h.textContent=String(row.title||'Untitled record').slice(0,240);body.append(h);const add=(s,klass='')=>{if(!s)return;const p=document.createElement('p');p.className=klass;p.textContent=s;body.append(p);};add([labels[row.mediaType],row.source,row.meta?.creator,row.meta?.date].filter(Boolean).join(' · '));add([row.meta?.license,row.meta?.rights,row.meta?.rightsStatus,row.meta?.licenseBucket].filter(Boolean).join(' · ')||'Rights not verified','rights');add(row.meta?.thirdPartyAudioNotice?'Third-party soundtrack: review rights before use.':row.meta?.rightsScope);add(row.meta?.reuseConditions);add(String(row.snippet||'').slice(0,320));li.append(type,body);const url=safeLink(row.url);if(url){const link=document.createElement('a');link.className='open';link.href=url;link.target='_blank';link.rel='noopener noreferrer';link.setAttribute('aria-label','Open source record: '+h.textContent);link.append(icon('M14 4h6v6M20 4l-9 9M20 13v7H4V4h7'));li.append(link);const ctx=document.createElement('div');ctx.className='context';ctx.hidden=true;const copy=document.createElement('button');copy.textContent='Copy source';copy.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(url);copy.textContent='Copied';}catch{copy.textContent='Copy unavailable';}});ctx.append(copy);const license=safeLink(row.meta?.licenseUrl||row.meta?.policyUrl);if(license){const a=document.createElement('a');a.className='ctxlink';a.href=license;a.target='_blank';a.rel='noopener noreferrer';a.textContent='Rights record';ctx.append(a);}li.append(ctx);li.tabIndex=0;li.addEventListener('contextmenu',e=>{e.preventDefault();ctx.hidden=!ctx.hidden;});li.addEventListener('keydown',e=>{if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();ctx.hidden=!ctx.hidden;}if(e.key==='Escape')ctx.hidden=true;});let timer,xy;const clear=()=>{clearTimeout(timer);xy=null;};li.addEventListener('pointerdown',e=>{if(e.pointerType==='touch'&&!e.target.closest('a,button')){xy=[e.clientX,e.clientY];timer=setTimeout(()=>{ctx.hidden=false;},550);}});li.addEventListener('pointermove',e=>{if(xy&&Math.hypot(e.clientX-xy[0],e.clientY-xy[1])>10)clear();});for(const ev of ['pointerup','pointercancel','pointerleave'])li.addEventListener(ev,clear);}return li;});this.$('results').replaceChildren(...rows);}
 }
-
-class CreativeSearchHome extends HTMLElement {
-  _host = null;
-  _unsubTheme = null;
-
-  _applyTheme(theme) {
-    const mode = (typeof theme === "object" ? (theme?.darkMode ? "dark" : "light") : theme) === "dark" ? "dark" : "light";
-    if (typeof this.setAttribute === "function") this.setAttribute("data-theme", mode);
-  }
-
-  set host(value) {
-    if (typeof this._unsubTheme === "function") { try { this._unsubTheme(); } catch {} this._unsubTheme = null; }
-    this._host = value || null;
-    const initial = value?.surface?.theme?.();
-    if (initial) this._applyTheme(initial);
-    if (typeof value?.surface?.onThemeChange === "function") {
-      this._unsubTheme = value.surface.onThemeChange(next => this._applyTheme(next));
-    }
-  }
-
-  get host() { return this._host; }
-
-  disconnectedCallback() {
-    if (typeof this._unsubTheme === "function") { try { this._unsubTheme(); } catch {} this._unsubTheme = null; }
-  }
-
-  connectedCallback() {
-    if (typeof this.hasAttribute === "function" && !this.hasAttribute("data-theme")) {
-      const dark = typeof globalThis.matchMedia === "function" && globalThis.matchMedia("(prefers-color-scheme: dark)").matches;
-      this._applyTheme(this._host?.surface?.theme?.() || (dark ? "dark" : "light"));
-    }
-    if (this.shadowRoot) return;
-    this.attachShadow({ mode: 'open' }).innerHTML = `
-      <style>
-        :host{overscroll-behavior:contain;display:block;background:var(--ph-stage-bg,var(--color-background,#f5eee8));color:var(--ph-obj-ink,var(--color-text,#382431));font:var(--typography-body-font-size,15px)/1.55 var(--ph-font-sans,var(--typography-body-font-family,system-ui,sans-serif))}
-        main{padding:clamp(16px,5vw,42px)}p,h2,h3{margin:.3em 0}h2{font:700 clamp(2.3rem,8vw,4.5rem)/1.02 var(--typography-title-font-family,Georgia,serif)}
-        .label{font:650 .76rem var(--typography-label-font-family,ui-monospace,monospace);letter-spacing:.06em;text-transform:uppercase;color:var(--color-accent,#a04c32)}
-        .query{display:grid;grid-template-columns:minmax(0,3fr) minmax(9rem,1fr);gap:var(--spacing-md,16px);margin-top:var(--spacing-lg,24px)}
-        label{display:grid;gap:.2em;font-weight:650}input,select,button,summary{font:inherit;min-height:var(--spacing-touch,44px)}
-        input,select,button{box-sizing:border-box;padding:.3em .65em;background:var(--ph-obj-bg,var(--color-surface,#fffbf7));color:inherit;border:1px solid var(--ph-obj-border,var(--color-border,#cbb8bd));border-radius:var(--ph-radius,var(--radius-sm,4px))}
-        button,summary{cursor:pointer}.actions{display:flex;flex-wrap:wrap;gap:var(--spacing-sm,8px);margin:.8em 0}
-        .primary{background:var(--color-primary,#773b54);color:var(--color-on-primary,#fff)}button:disabled{opacity:.6;cursor:wait}
-        button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--color-primary,#773b54);outline-offset:3px}
-        ol{padding-inline-start:1.5em}.source{border-block-start:1px solid var(--color-border,#cbb8bd);padding:.55em 0;overflow-wrap:anywhere}
-        .source strong{font-size:1.1rem}.source p,.muted{color:var(--ph-obj-muted,var(--color-muted,#65515d))}.address{font: .82rem var(--typography-label-font-family,ui-monospace,monospace)}
-        details{background:var(--ph-obj-bg,var(--color-surface,#fffbf7));padding:.3em var(--spacing-md,16px);border:1px solid var(--ph-obj-border,var(--color-border,#cbb8bd));border-radius:var(--ph-radius,var(--radius-md,8px))}
-        summary{line-height:var(--spacing-touch,44px);font-weight:700}footer{margin-top:var(--spacing-md,16px)}
-        @media(max-width:570px){.query{grid-template-columns:minmax(0,1fr)}}
-      </style>
-      <main>
-        <header><p class="label">Creative Search</p><h2>Source Desk</h2><p class="muted">Find sources, refine the search scope and read where the results came from.</p></header>
-        <div class="query">
-          <label>Query<input id="query" maxlength="500" required></label>
-          <label>Category<select id="category"><option value="">Instance defaults</option></select></label>
-        </div>
-        <div class="actions">
-          <button type="button" class="primary" id="search">Search</button>
-          <button type="button" id="deep">Run deeper research</button>
-          <button type="button" id="load-categories">Load categories</button>
-        </div>
-        <section aria-labelledby="sources-title">
-          <h3 id="sources-title">Sources</h3>
-          <p id="search-status" role="status">Enter a query to start.</p>
-          <ol id="sources" aria-label="Ranked sources"></ol>
-        </section>
-        <details>
-          <summary>Instance evidence</summary>
-          <div class="actions">
-            <button type="button" data-check="health">Check connection</button>
-            <button type="button" data-check="engines">Observed engines</button>
-            <button type="button" data-check="stats">Engine statistics</button>
-            <button type="button" data-check="config">Read settings</button>
-          </div>
-          <p id="diagnostic-status" role="status">Choose a check.</p>
-          <ul id="diagnostics" aria-label="Evidence details"></ul>
-        </details>
-        <footer class="muted">Save selected findings through <code>total-recall csearch remember</code> in the terminal.</footer>
-      </main>`;
-    const root = this.shadowRoot;
-    root.getElementById('search').addEventListener('click', () => this.search());
-    root.getElementById('deep').addEventListener('click', () => this.search(true));
-    root.getElementById('load-categories').addEventListener('click', () => this.request('categories', ['list'], 'categories'));
-    root.getElementById('query').addEventListener('keydown', event => {
-      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); void this.search(); }
-    });
-    for (const button of root.querySelectorAll('[data-check]')) {
-      const command = button.dataset.check;
-      button.addEventListener('click', () => this.request(command, command === 'config' ? ['show'] : [], 'diagnostic'));
-    }
-  }
-
-  search(deep = false) {
-    const root = this.shadowRoot;
-    const query = root.getElementById('query').value.trim();
-    const category = root.getElementById('category').value;
-    if (!query) {
-      root.getElementById('search-status').textContent = 'Enter a query to start.';
-      return;
-    }
-    if (deep) return this.request('deep', ['--', query], 'sources');
-    return this.request(category ? 'categories' : 'query', category ? ['--', category, query] : ['--', query], 'sources');
-  }
-
-  async request(command, args, area) {
-    if (this.pending) return;
-    this.pending = true;
-    const root = this.shadowRoot;
-    const buttons = root.querySelectorAll('button');
-    const status = root.getElementById(area === 'diagnostic' ? 'diagnostic-status' : 'search-status');
-    if (area === 'sources') root.getElementById('sources').replaceChildren();
-    if (area === 'diagnostic') root.getElementById('diagnostics').replaceChildren();
-    for (const button of buttons) button.disabled = true;
-    status.textContent = 'Running ' + views[command].toLowerCase() + '…';
-    try {
-      const options = args[0] === '--' ? ['--json', ...args] : [...args, '--json'];
-      const response = await this.host.run(command, options);
-      const data = typeof response === 'string' ? JSON.parse(response) : response;
-      if (!data || data.ok === false) throw new Error('Unavailable evidence');
-      if (area === 'categories') status.textContent = this.showCategories(data.categories);
-      else if (area === 'sources') status.textContent = this.showSources(data);
-      else status.textContent = this.showDiagnostics(command, data);
-    } catch {
-      status.textContent = views[command] + ' unavailable. Check the configured search instance.';
-    } finally {
-      this.pending = false;
-      for (const button of buttons) button.disabled = false;
-    }
-  }
-
-  showCategories(categories) {
-    if (!Array.isArray(categories)) throw new Error('Missing categories');
-    const select = this.shadowRoot.getElementById('category');
-    const options = [...new Set(categories.filter(value => typeof value === 'string' && value.trim() && value.length <= 100))].slice(0, 40);
-    select.replaceChildren(new Option('Instance defaults', ''), ...options.map(value => new Option(value, value)));
-    return options.length ? options.length + ' configured categories loaded.' : 'The instance reported no categories.';
-  }
-
-  showSources(data) {
-    if (!Array.isArray(data.results)) throw new Error('Missing sources');
-    const items = data.results.slice(0, 12).map(row => {
-      const li = document.createElement('li');
-      li.className = 'source';
-      const title = document.createElement('strong');
-      title.textContent = typeof row.title === 'string' ? row.title.slice(0, 240) : 'Untitled source';
-      const address = document.createElement('p');
-      address.className = 'address';
-      address.textContent = sourceAddress(row.url);
-      const excerpt = document.createElement('p');
-      excerpt.textContent = typeof row.content === 'string' ? row.content.slice(0, 320) : '';
-      li.append(title);
-      if (address.textContent) li.append(address);
-      if (excerpt.textContent) li.append(excerpt);
-      return li;
-    });
-    this.shadowRoot.getElementById('sources').replaceChildren(...items);
-    if (!items.length) return 'No sources returned.';
-    return 'Showing ' + items.length + ' of ' + data.results.length + ' sources.' +
-      (data.status === 'degraded' ? ' Some engines reported failures.' : '');
-  }
-
-  showDiagnostics(command, data) {
-    let values;
-    let message;
-    if (command === 'config') {
-      const sources = { auth: 'Shared Auth', settings: 'Plugin settings', environment: 'Runtime environment' };
-      values = [
-        'Endpoint · ' + (data.endpointConfigured ? sources[data.endpointSource] || 'Configured' : 'Not configured'),
-        'Language · ' + data.defaultLang,
-        'Result limit · ' + data.maxResults,
-        'Request timeout · ' + data.timeoutMs + ' ms',
-      ];
-      message = 'Current search settings.';
-    } else if (command === 'stats') {
-      values = data.probes.map(probe => probe.label + ' · ' + probe.status + ' · ' + probe.ms + ' ms');
-      message = 'Engine probes · ' + data.status;
-    } else {
-      values = data.engines;
-      message = command === 'health' ? 'Connection · ' + data.status + ' · ' + data.ms + ' ms' : data.count + ' engines observed · ' + data.status;
-    }
-    this.shadowRoot.getElementById('diagnostics').replaceChildren(...values.slice(0, 16).map(value => {
-      const item = document.createElement('li');
-      item.textContent = value;
-      return item;
-    }));
-    return message;
-  }
-}
-
-if (!customElements.get('tr-creative-search-home')) customElements.define('tr-creative-search-home', CreativeSearchHome);
+if(!customElements.get('tr-creative-search-home'))customElements.define('tr-creative-search-home',CreativeSearchHome);
+export default CreativeSearchHome;

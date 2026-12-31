@@ -1,7 +1,7 @@
 ---
 name: creative-search
 description: "SearXNG-powered creative metasearch with categories, deep research, and memory integration."
-version: 2.2.0
+version: 2.4.2
 repo_scoped: false
 ---
 
@@ -35,3 +35,20 @@ total-recall csearch sources  # List available free API, SearXNG-bang, and optio
 total-recall csearch source <id> <query>  # Query one named source adapter directly
 total-recall csearch search <query> --sources <list>  # Fan out across multiple sources with merged ranked evidence
 ```
+
+## Documentary footage
+
+`present csearch sources footage --json` lists two keyless compatible-item-license metadata sources: `prelingerfootage` and `commonsfootage`. Fan out explicitly with `present csearch search --sources prelingerfootage,commonsfootage --limit 5 --timeout 22000 "topic" --json`. Review item links and exact licenses; CC BY-SA requires adaptation-license review, and independent audio, releases, and third-party rights must be checked. `nasafootage` is separate manual-review metadata only (not compatible-license fan-out). `present csearch sources footage-keyed --json` lists unavailable Pexels/Pixabay/Coverr descriptors. No media downloading or paid requests.
+
+## Public historical archives
+
+`present csearch sources archives --json` lists six no-key archive sources. Query one with `present csearch source internetarchive "historic atlas" --json`, `dnb` (German bibliography), `loc` (digital collections), `chroniclingamerica` (historic US newspaper collection), `commons` (image file metadata), or `openverse` (open-license image discovery). Explicit fan-out: `present csearch search --sources internetarchive,dnb,openverse --limit 5 --timeout 22000 "historical map" --json`. These are metadata searches, not proof of full-text access, personal genealogy, or reuse rights. Inspect originals and rights statements; don't bypass access restrictions or upstream rate limits.
+
+## Native Source Desk
+
+In Present Home, the scoped Creative Search desk accepts a bounded Unicode search phrase, selects general/news/image/video or documentary metadata, and displays source-linked results with reported rights and date where available. The native host can invoke only explicitly declared read operations; it cannot change configuration, fetch arbitrary URLs, save memory, or access credentials. The owner CLI remains available for those separate workflows. An unavailable or changed scope clears previous results.
+
+Native owner brand: the manifest declares the static discovery-prism asset at `ui/logo.svg`; Source Desk plum/clay palette matches the native Home.
+
+## Typed native search
+Present Home uses the exact signed local-global owner callback `home-search-owner` for public metadata catalog/query only. The Home exposes web, image, footage, audio metadata and document types with allowed key-free engines. Cancelled or changed scopes discard results. No paid/credentialed engines, generic CLI invocation, media bytes, playback, or download are authorized by this Home. Report item rights and provenance as provider assertions. Broader operator-authorized CLI settings remain separate.
