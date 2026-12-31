@@ -1,9 +1,11 @@
 /**
  * Wi-Fi — Native Home Panel (<tr-wifi-home>).
  *
- * Pure-white, phone-first Present Home surface for live OS Wi-Fi telemetry,
- * grouped nearby scans, saved profiles, mesh fleet coverage, passive diagnostics,
- * signed SSSS observations, and Auth-mediated local network association.
+ * Pure-white, phone-first Present Home RF instrument surface:
+ *   - SVG RF Horizon & SNR dual-rail vector meter (-120 to -30 dBm)
+ *   - Airspace Channel Congestion SVG strip + one-tap SSID staging into Auth connect
+ *   - 7-Layer Passive Diagnostic Rail (verified vs dashed untested layers)
+ *   - Mesh Fleet Constellation bar with explicit macOS profilerStatus surfacing
  *
  * Every figure comes from a real host command via `this.host.run(...)`.
  */
@@ -30,10 +32,203 @@ function escapeHtml(value) {
 
 const display = (value) => escapeHtml(value == null || value === "" ? DASH : value);
 
+function validDbm(value) {
+  return Number.isFinite(value) && value < 0 && value >= -120;
+}
+
+function dbmToX(dbm) {
+  const clamped = Math.max(-120, Math.min(-30, dbm));
+  return Math.round((16 + ((clamped + 120) / 90) * 288) * 10) / 10;
+}
+
 function formatSignal(rssiDbm, signalPercent) {
-  if (Number.isFinite(rssiDbm) && rssiDbm < 0 && rssiDbm >= -120) return `${rssiDbm} dBm`;
+  if (validDbm(rssiDbm)) return `${rssiDbm} dBm`;
   if (Number.isFinite(signalPercent) && signalPercent >= 0 && signalPercent <= 100) return `${signalPercent}%`;
   return DASH;
+}
+
+function canStageSsid(ssid, isRemote) {
+  return (
+    !isRemote &&
+    typeof ssid === "string" &&
+    ssid.length > 0 &&
+    new TextEncoder().encode(ssid).length <= 32 &&
+    !/[\x00-\x1f\x7f]/.test(ssid)
+  );
+}
+
+function renderRfHorizon(r) {
+  const hasRssi = validDbm(r?.rssiDbm);
+  const hasNoise = validDbm(r?.noiseDbm);
+  const hasPercent = !hasRssi && Number.isFinite(r?.signalPercent) && r.signalPercent >= 0 && r.signalPercent <= 100;
+  const snrDb = hasRssi && hasNoise && r.rssiDbm > r.noiseDbm ? r.rssiDbm - r.noiseDbm : null;
+  const ticks = [-110, -95, -80, -65, -50, -35];
+  const tickMarks = ticks
+    .map((t) => {
+      const x = dbmToX(t);
+      return (
+        `<line x1="${x}" y1="36" x2="${x}" y2="42" stroke="#cbd5e1" stroke-width="1" />` +
+        `<text x="${x}" y="54" text-anchor="middle" fill="#64748b" font-size="8.5" font-family="var(--font-mono, monospace)">${t}</text>`
+      );
+    })
+    .join("");
+
+  let activeGraphics = "";
+  let ariaSummary = "RF signal unmeasured on this reading";
+
+  if (hasRssi) {
+    const rssiX = dbmToX(r.rssiDbm);
+    const noiseX = hasNoise ? dbmToX(Math.min(r.noiseDbm, r.rssiDbm)) : 16;
+    const snrWidth = Math.max(2, rssiX - noiseX);
+    const tone = r.rssiDbm >= -60 ? "#0f766e" : r.rssiDbm >= -75 ? "#0d9488" : "#b45309";
+    ariaSummary = `Signal ${r.rssiDbm} dBm` + (hasNoise ? `, noise ${r.noiseDbm} dBm` : "") + (snrDb !== null ? `, SNR ${snrDb} dB` : "");
+    activeGraphics =
+      (hasNoise
+        ? `<rect x="16" y="22" width="${Math.max(0, noiseX - 16)}" height="10" rx="3" fill="#e2e8f0" />` +
+          `<line x1="${noiseX}" y1="18" x2="${noiseX}" y2="36" stroke="#64748b" stroke-width="1.5" stroke-dasharray="2 2" />`
+        : "") +
+      `<rect x="${noiseX}" y="22" width="${snrWidth}" height="10" rx="3" fill="${tone}" fill-opacity="0.18" stroke="${tone}" stroke-width="1.25" />` +
+      `<circle cx="${rssiX}" cy="27" r="4.5" fill="${tone}" />` +
+      `<text x="${Math.min(298, Math.max(22, rssiX))}" y="14" text-anchor="middle" fill="#111113" font-size="9.5" font-weight="700" font-family="var(--font-mono, monospace)">${r.rssiDbm} dBm${snrDb !== null ? ` (+${snrDb} dB SNR)` : ""}</text>`;
+  } else if (hasPercent) {
+    const pctWidth = Math.round((r.signalPercent / 100) * 288);
+    ariaSummary = `Signal ${r.signalPercent} percent`;
+    activeGraphics =
+      `<rect x="16" y="22" width="${pctWidth}" height="10" rx="3" fill="#0f766e" fill-opacity="0.22" stroke="#0f766e" stroke-width="1.25" />` +
+      `<text x="160" y="14" text-anchor="middle" fill="#111113" font-size="9.5" font-weight="700" font-family="var(--font-mono, monospace)">${r.signalPercent}% link quality (dBm unavailable)</text>`;
+  } else {
+    activeGraphics =
+      `<line x1="16" y1="27" x2="304" y2="27" stroke="#cbd5e1" stroke-width="1.25" stroke-dasharray="4 3" />` +
+      `<text x="160" y="15" text-anchor="middle" fill="#64748b" font-size="9" font-family="var(--font-mono, monospace)">RF dBm unmeasured — link &amp; IP verified</text>`;
+  }
+
+  const pills = [
+    r?.phyMode ? `PHY ${escapeHtml(r.phyMode)}` : null,
+    r?.band ? escapeHtml(r.band) : null,
+    r?.channel ? `CH ${escapeHtml(r.channel)}` : null,
+    r?.width ? escapeHtml(r.width) : null,
+    Number.isFinite(r?.transmitRateMbps) && r.transmitRateMbps > 0 ? `${escapeHtml(r.transmitRateMbps)} Mbps` : null,
+    snrDb !== null ? `SNR ${snrDb} dB` : null,
+  ].filter(Boolean);
+
+  return (
+    `<div class="rf-instrument" data-rf-measured="${hasRssi || hasPercent ? "true" : "false"}">` +
+    `<div class="rf-head"><span class="rf-label">RF Horizon &amp; Noise Floor</span>` +
+    (pills.length ? `<div class="rf-pills">${pills.map((p) => `<span class="rf-pill">${p}</span>`).join("")}</div>` : "") +
+    `</div>` +
+    `<svg class="rf-svg" viewBox="0 0 320 60" role="img" aria-label="${escapeHtml(ariaSummary)}">` +
+    `<rect x="16" y="22" width="288" height="10" rx="3" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1" />` +
+    activeGraphics +
+    tickMarks +
+    `</svg>` +
+    `</div>`
+  );
+}
+
+function renderAirspaceStrip(networks) {
+  const byChannel = new Map();
+  for (const n of Array.isArray(networks) ? networks : []) {
+    if (!Number.isFinite(n?.channel)) continue;
+    const ch = n.channel;
+    const cur = byChannel.get(ch) || { channel: ch, count: 0, band: n.band || "", bestRssi: null };
+    cur.count += 1;
+    if (validDbm(n.rssiDbm) && (cur.bestRssi === null || n.rssiDbm > cur.bestRssi)) {
+      cur.bestRssi = n.rssiDbm;
+    }
+    byChannel.set(ch, cur);
+  }
+  const bins = [...byChannel.values()].sort((a, b) => a.channel - b.channel).slice(0, 12);
+  if (!bins.length) return "";
+  const maxCount = Math.max(1, ...bins.map((b) => b.count));
+  const slotW = Math.floor(288 / bins.length);
+  const barW = Math.max(10, Math.min(26, slotW - 6));
+  const bars = bins
+    .map((b, idx) => {
+      const x = 16 + idx * slotW + Math.floor((slotW - barW) / 2);
+      const h = Math.max(8, Math.round((b.count / maxCount) * 32));
+      const y = 44 - h;
+      const fill = b.count >= 3 ? "#b45309" : b.count === 2 ? "#0d9488" : "#0f766e";
+      return (
+        `<rect x="${x}" y="${y}" width="${barW}" height="${h}" rx="2" fill="${fill}" fill-opacity="0.85" />` +
+        `<text x="${x + barW / 2}" y="${y - 3}" text-anchor="middle" fill="#111113" font-size="8" font-family="var(--font-mono, monospace)">${b.count}</text>` +
+        `<text x="${x + barW / 2}" y="56" text-anchor="middle" fill="#64748b" font-size="8" font-family="var(--font-mono, monospace)">${b.channel}</text>`
+      );
+    })
+    .join("");
+  return (
+    `<div class="airspace-strip">` +
+    `<div class="rf-head"><span class="rf-label">Airspace Channel Density (APs per channel)</span></div>` +
+    `<svg class="rf-svg" viewBox="0 0 320 62" role="img" aria-label="Observed access points per wireless channel">` +
+    `<line x1="16" y1="44" x2="304" y2="44" stroke="#e2e8f0" stroke-width="1" />` +
+    bars +
+    `</svg>` +
+    `</div>`
+  );
+}
+
+function renderDiagnosticRail(layers) {
+  const order = [
+    ["radio", "Radio"],
+    ["association", "Assoc"],
+    ["ip", "IPv4"],
+    ["gateway", "Gateway"],
+    ["dns", "DNS"],
+    ["internet", "Internet"],
+    ["mesh", "Mesh"],
+  ];
+  return (
+    `<div class="diag-rail" role="list" aria-label="Passive connectivity layers">` +
+    order
+      .map(([key, label]) => {
+        const state = layers?.[key]?.state || "unknown";
+        const tone =
+          state === "observed" || state === "ok"
+            ? "ok"
+            : state === "blocked"
+              ? "danger"
+              : state === "untested"
+                ? "untested"
+                : "warn";
+        return (
+          `<div class="diag-node" role="listitem" data-tone="${tone}">` +
+          `<span class="diag-dot" aria-hidden="true"></span>` +
+          `<span class="diag-name">${escapeHtml(label)}</span>` +
+          `<span class="diag-state">${escapeHtml(state)}</span>` +
+          `</div>`
+        );
+      })
+      .join("") +
+    `</div>`
+  );
+}
+
+function renderFleetConstellation(data) {
+  const nodes = Array.isArray(data?.nodes) ? data.nodes : [];
+  if (!nodes.length) return "";
+  const total = Math.max(1, nodes.length);
+  const assoc = nodes.filter((n) => n.state === "ok" && n.status?.connected === true).length;
+  const unassoc = nodes.filter((n) => n.state === "ok" && n.status?.connected !== true).length;
+  const na = nodes.filter((n) => n.state === "not-applicable").length;
+  const unresolved = Math.max(0, nodes.length - assoc - unassoc - na);
+  const seg = (count, cls, label) =>
+    count > 0
+      ? `<span class="fleet-seg ${cls}" style="flex:${count} 1 0%" title="${escapeHtml(`${label}: ${count}/${total}`)}"></span>`
+      : "";
+  return (
+    `<div class="fleet-constellation">` +
+    `<div class="fleet-bar" role="img" aria-label="Fleet radio proportions">` +
+    seg(assoc, "seg-ok", "Associated") +
+    seg(unassoc, "seg-warn", "Unassociated") +
+    seg(unresolved, "seg-muted", "Unresolved") +
+    seg(na, "seg-na", "Not applicable") +
+    `</div>` +
+    `<div class="rf-pills">` +
+    `<span class="rf-pill">Associated ${assoc}</span>` +
+    `<span class="rf-pill">Unresolved ${unresolved}</span>` +
+    `<span class="rf-pill">N/A ${na}</span>` +
+    `</div>` +
+    `</div>`
+  );
 }
 
 function table(headers, rows) {
@@ -45,78 +240,130 @@ function table(headers, rows) {
     rows
       .map(
         (row) =>
-          "<tr>" + row.map((cell) => "<td>" + display(cell) + "</td>").join("") + "</tr>"
+          "<tr>" +
+          row
+            .map((cell) =>
+              cell && typeof cell === "object" && typeof cell.html === "string"
+                ? "<td>" + cell.html + "</td>"
+                : "<td>" + display(cell) + "</td>"
+            )
+            .join("") +
+          "</tr>"
       )
       .join("") +
     "</tbody></table></div>"
   );
 }
 
-function renderDetail(command, data) {
+function stageButtonCell(ssid, isRemote) {
+  if (!canStageSsid(ssid, isRemote)) return DASH;
+  return {
+    html: `<button type="button" class="stage-btn" data-stage-ssid="${escapeHtml(ssid)}">Stage</button>`,
+  };
+}
+
+function renderDetail(command, data, options = {}) {
+  const isRemote = Boolean(options.isRemote);
   if (command === "scan" && Array.isArray(data.networks)) {
+    const strip = renderAirspaceStrip(data.networks);
     if (Array.isArray(data.grouped) && data.grouped.length > 0) {
+      const headers = isRemote
+        ? ["Network", "Bands / Channels", "Signal", "APs", "Security"]
+        : ["Network", "Bands / Channels", "Signal", "APs", "Security", "Connect"];
       return (
         `<p class="detail-lead">Nearby networks · ${display(data.grouped.length)} unique (${display(data.networks.length)} AP observations)</p>` +
+        strip +
         table(
-          ["Network", "Bands / Channels", "Signal", "APs", "Security"],
-          data.grouped.map((g) => [
-            g.ssid || (g.redacted ? "Redacted" : "Unknown"),
-            [
-              Array.isArray(g.bands) && g.bands.length ? g.bands.join("/") : null,
-              Array.isArray(g.channels) && g.channels.length ? "ch " + g.channels.join(", ") : null,
-            ]
-              .filter(Boolean)
-              .join(" · ") || DASH,
-            formatSignal(g.bestRssiDbm, g.bestSignalPercent),
-            g.apCount ?? 1,
-            g.security,
-          ])
+          headers,
+          data.grouped.map((g) => {
+            const base = [
+              g.ssid || (g.redacted ? "Redacted" : "Unknown"),
+              [
+                Array.isArray(g.bands) && g.bands.length ? g.bands.join("/") : null,
+                Array.isArray(g.channels) && g.channels.length ? "ch " + g.channels.join(", ") : null,
+              ]
+                .filter(Boolean)
+                .join(" · ") || DASH,
+              formatSignal(g.bestRssiDbm, g.bestSignalPercent),
+              g.apCount ?? 1,
+              g.security,
+            ];
+            if (!isRemote) base.push(stageButtonCell(g.ssid, isRemote));
+            return base;
+          })
         )
       );
     }
+    const headers = isRemote
+      ? ["Network", "Channel", "Signal", "Security"]
+      : ["Network", "Channel", "Signal", "Security", "Connect"];
     return (
       `<p class="detail-lead">Nearby networks · ${display(data.networks.length)} observed</p>` +
+      strip +
       table(
-        ["Network", "Channel", "Signal", "Security"],
-        data.networks.map((n) => [
-          n.ssid || (n.redacted ? "Redacted" : "Unknown"),
-          n.channel,
-          formatSignal(n.rssiDbm, n.signalPercent),
-          n.security,
-        ])
+        headers,
+        data.networks.map((n) => {
+          const base = [
+            n.ssid || (n.redacted ? "Redacted" : "Unknown"),
+            n.channel,
+            formatSignal(n.rssiDbm, n.signalPercent),
+            n.security,
+          ];
+          if (!isRemote) base.push(stageButtonCell(n.ssid, isRemote));
+          return base;
+        })
       )
     );
   }
   if (command === "preferred" && Array.isArray(data.preferred)) {
+    const headers = isRemote ? ["Profile name"] : ["Profile name", "Connect"];
     return (
       `<p class="detail-lead">Saved profiles · ${display(data.preferred.length)}</p>` +
       table(
-        ["Profile name"],
-        data.preferred.map((n) => [typeof n === "string" ? n : n?.name])
+        headers,
+        data.preferred.map((n) => {
+          const name = typeof n === "string" ? n : n?.name;
+          return isRemote ? [name] : [name, stageButtonCell(name, isRemote)];
+        })
       )
     );
   }
   if (command === "fleet" && Array.isArray(data.nodes)) {
     return (
       `<p class="detail-lead">Coverage: ${display(data.coverage)} · ${display(data.okCount)} of ${display(data.eligibleCount ?? data.total)} observed; ${display(data.notApplicableCount ?? 0)} not applicable. Missing observations do not establish an outage.</p>` +
+      renderFleetConstellation(data) +
       table(
-        ["Node", "Observation", "Link", "Reason"],
-        data.nodes.map((n) => [
-          n.node,
-          n.state,
-          n.status?.connected === true
-            ? "Associated"
-            : n.status?.connected === false
-              ? "Not associated"
-              : "Unknown",
-          n.code || n.reason,
-        ])
+        ["Node", "Observation", "Link", "RF / Profiler", "Reason"],
+        data.nodes.map((n) => {
+          const s = n.status;
+          const rfParts = [];
+          if (s) {
+            const sig = formatSignal(s.rssiDbm, s.signalPercent);
+            if (sig !== DASH) rfParts.push(sig);
+            if (s.channel) rfParts.push(`ch ${s.channel}`);
+            if (s.profilerStatus && !["ok", "skipped"].includes(s.profilerStatus)) {
+              rfParts.push(`profiler:${s.profilerStatus}`);
+            }
+          }
+          return [
+            n.node,
+            n.state,
+            s?.connected === true
+              ? "Associated"
+              : s?.connected === false
+                ? "Not associated"
+                : "Unknown",
+            rfParts.join(" · ") || DASH,
+            n.code || n.reason,
+          ];
+        })
       )
     );
   }
   if (command === "diagnose" && data.layers && typeof data.layers === "object") {
     return (
       '<p class="detail-lead">Passive evidence — not an active reachability test.</p>' +
+      renderDiagnosticRail(data.layers) +
       table(
         ["Layer", "State", "Evidence"],
         Object.entries(data.layers).map(([k, v]) => [k, v?.state, v?.reason])
@@ -177,8 +424,12 @@ function asObject(value) {
 }
 
 class WifiHome extends HTMLElement {
+  set host(v){ this._host=v; const t=v?.surface?.theme?.(); if(t) this.setAttribute("data-theme", t==="dark"?"dark":"light"); v?.surface?.onThemeChange?.(n=>this.setAttribute("data-theme", n==="dark"?"dark":"light")); }
+  get host(){ return this._host; }
   constructor() {
     super();
+    this._host = null;
+    this._unsubTheme = null;
     this.host = null;
     this.reading = null;
     this.lastError = null;
@@ -192,7 +443,9 @@ class WifiHome extends HTMLElement {
   }
 
   connectedCallback() {
+    if (!this.hasAttribute("data-theme")) { const t = this._host?.surface?.theme?.(); this.setAttribute("data-theme", t === "dark" ? "dark" : "light"); }
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    this.style.overscrollBehavior = "contain";
     if (this.connected) return;
     this.connected = true;
     this.render();
@@ -201,12 +454,33 @@ class WifiHome extends HTMLElement {
   }
 
   disconnectedCallback() {
+    try { this._unsubTheme?.(); } catch {}
+    this._unsubTheme = null;
     this.connected = false;
     this.clearJoin();
     this.confirmPowerOff = null;
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
+    }
+  }
+
+  stageNetwork(ssid) {
+    if (this.busy || this.target.node || !canStageSsid(ssid, false)) return;
+    const root = this.shadowRoot;
+    if (!root) return;
+    const ssidInput = root.querySelector("#join-ssid");
+    const confirmBox = root.querySelector("#join-confirm");
+    const result = root.querySelector("#join-result");
+    if (ssidInput) ssidInput.value = ssid;
+    if (confirmBox) confirmBox.checked = false;
+    if (result) {
+      result.textContent = `Staged "${ssid}" — select your Present Auth credential key (or open mode) and approve to connect.`;
+    }
+    this.paintJoin();
+    const keyInput = root.querySelector("#join-key");
+    if (keyInput && !keyInput.hidden && !keyInput.disabled) {
+      keyInput.focus();
     }
   }
 
@@ -342,7 +616,7 @@ class WifiHome extends HTMLElement {
     if (output) output.textContent = `${label}…`;
     try {
       const data = await this.runCommand(command);
-      if (output) output.innerHTML = renderDetail(command, data);
+      if (output) output.innerHTML = renderDetail(command, data, { isRemote: Boolean(this.target.node) });
       if (command === "scan") this.populateNetworks(data.networks);
     } catch (err) {
       if (output) output.textContent = `${label} failed: ${err?.message || String(err)}`;
@@ -547,6 +821,9 @@ class WifiHome extends HTMLElement {
         button.dataset.active = String(this.activeDetail === button.dataset.cmd);
       }
     }
+    for (const stageBtn of this.shadowRoot.querySelectorAll(".stage-btn")) {
+      stageBtn.disabled = this.busy || Boolean(this.target.node);
+    }
     for (const id of ["#btn-observe", "#btn-helper", "#btn-evidence"]) {
       this.shadowRoot.querySelector(id).disabled = this.busy || Boolean(this.target.node);
     }
@@ -599,10 +876,11 @@ class WifiHome extends HTMLElement {
       ? `${escapeHtml(r.channel)}${r.band ? ` · ${escapeHtml(r.band)}` : ""}${r.width ? ` · ${escapeHtml(r.width)}` : ""}`
       : DASH;
     const signalDisplay = formatSignal(r.rssiDbm, r.signalPercent);
-    const noiseDisplay = Number.isFinite(r.noiseDbm) && r.noiseDbm < 0 && r.noiseDbm >= -120 ? `${r.noiseDbm} dBm` : DASH;
+    const noiseDisplay = validDbm(r.noiseDbm) ? `${r.noiseDbm} dBm` : DASH;
     const phyDisplay = Number.isFinite(r.transmitRateMbps) && r.transmitRateMbps > 0 ? `${r.transmitRateMbps} Mbps` : DASH;
 
     bodyEl.innerHTML = `
+      ${renderRfHorizon(r)}
       <dl class="facts">
         <div class="fact"><dt>Interface</dt><dd>${escapeHtml(r.interface || DASH)} (${escapeHtml(r.platform || DASH)})</dd></div>
         <div class="fact"><dt>Radio Power</dt><dd>${escapeHtml(r.power || DASH)}</dd></div>
@@ -623,10 +901,11 @@ class WifiHome extends HTMLElement {
   render() {
     this.shadowRoot.innerHTML = `
       <style>
-        :host {
+        :host { overscroll-behavior: contain; --ph-ref: var(--ph-bg, inherit);
           display: block;
           width: 100%;
           --w-primary: var(--color-primary, #0f766e);
+          --w-accent: var(--color-accent, #14b8a6);
           --w-ok: var(--color-ok, #047857);
           --w-warn: var(--color-warn, #b45309);
           --w-danger: var(--color-danger, #b91c1c);
@@ -641,8 +920,8 @@ class WifiHome extends HTMLElement {
           background: var(--w-surface);
         }
         * { box-sizing: border-box; }
-        .stack { display: grid; gap: 12px; }
-        .card { background: var(--w-surface); border: 1px solid var(--w-line); border-radius: var(--w-radius); padding: 14px; }
+        .stack { display: grid; gap: 12px; min-width: 0; }
+        .card { background: var(--w-surface); border: 1px solid var(--w-line); border-radius: var(--w-radius); padding: 14px; min-width: 0; }
         .top { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
         .ident { display: flex; align-items: center; gap: 10px; }
         h2 { margin: 0; font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--w-text); }
@@ -651,6 +930,36 @@ class WifiHome extends HTMLElement {
         #state[data-state="ok"] { color: var(--w-ok); border-color: var(--w-ok); }
         #state[data-state="warn"] { color: var(--w-warn); border-color: var(--w-warn); }
         #state[data-state="error"] { color: var(--w-danger); border-color: var(--w-danger); }
+        .rf-instrument, .airspace-strip, .fleet-constellation {
+          border: 1px solid var(--w-line);
+          border-radius: var(--w-radius);
+          padding: 10px 10px 6px;
+          margin-bottom: 12px;
+          background: var(--w-surface);
+        }
+        .rf-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }
+        .rf-label { font-size: 10px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: var(--w-muted); }
+        .rf-pills { display: flex; gap: 5px; flex-wrap: wrap; }
+        .rf-pill { font-family: var(--font-mono, monospace); font-size: 10px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--w-line); color: var(--w-text); }
+        .rf-svg { display: block; width: 100%; max-width: 100%; height: auto; }
+        .diag-rail { display: grid; grid-template-columns: repeat(auto-fit, minmax(72px, 1fr)); gap: 6px; margin: 8px 0 10px; }
+        .diag-node { display: grid; gap: 2px; padding: 7px 8px; border: 1px solid var(--w-line); border-radius: 6px; font-size: 10px; }
+        .diag-node[data-tone="ok"] { border-color: var(--w-ok); }
+        .diag-node[data-tone="danger"] { border-color: var(--w-danger); }
+        .diag-node[data-tone="warn"] { border-color: var(--w-warn); }
+        .diag-node[data-tone="untested"] { border-style: dashed; color: var(--w-muted); }
+        .diag-dot { width: 7px; height: 7px; border-radius: 999px; background: var(--w-muted); }
+        .diag-node[data-tone="ok"] .diag-dot { background: var(--w-ok); }
+        .diag-node[data-tone="danger"] .diag-dot { background: var(--w-danger); }
+        .diag-node[data-tone="warn"] .diag-dot { background: var(--w-warn); }
+        .diag-name { font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+        .diag-state { font-family: var(--font-mono, monospace); font-size: 10px; color: var(--w-muted); }
+        .fleet-bar { display: flex; width: 100%; height: 10px; border-radius: 999px; overflow: hidden; border: 1px solid var(--w-line); margin: 4px 0 8px; }
+        .fleet-seg { display: block; height: 100%; }
+        .seg-ok { background: var(--w-primary); }
+        .seg-warn { background: var(--w-warn); }
+        .seg-muted { background: #94a3b8; }
+        .seg-na { background: #e2e8f0; }
         .actions { display: flex; gap: 8px; flex-wrap: wrap; }
         .action-group { margin-bottom: 10px; }
         .target-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-bottom: 10px; }
@@ -664,18 +973,19 @@ class WifiHome extends HTMLElement {
         button[data-active="true"] { border-color: var(--w-primary); color: var(--w-primary); }
         button:focus-visible { outline: 2px solid var(--w-primary); outline-offset: 1px; }
         button[disabled] { opacity: 0.48; cursor: not-allowed; }
-        .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0; }
-        .fact { border-top: 1px solid var(--w-line); padding-top: 8px; }
+        .stage-btn { min-height: 44px; padding: 6px 10px; font-size: 11px; color: var(--w-primary); border-color: var(--w-line); }
+        .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 0; }
+        .fact { border-top: 1px solid var(--w-line); padding-top: 8px; min-width: 0; }
         .fact dt { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--w-muted); margin-bottom: 3px; }
         .fact dd { margin: 0; font-family: var(--font-mono, monospace); font-size: 13px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
         .note { margin: 8px 0 0; font-size: 12px; color: var(--w-muted); line-height: 1.45; }
         .detail-lead { margin: 0 0 8px; font-size: 13px; font-weight: 600; color: var(--w-text); }
         .error { margin: 0 0 10px; font-size: 12px; color: var(--w-danger); }
         .empty { margin: 0; font-size: 12px; color: var(--w-muted); }
-        #detail-output { margin: 10px 0 0; padding: 12px; background: var(--w-surface); border: 1px solid var(--w-line); border-radius: var(--w-radius); font-size: 13px; max-height: 22rem; overflow: auto; }
+        #detail-output { margin: 10px 0 0; padding: 12px; background: var(--w-surface); border: 1px solid var(--w-line); border-radius: var(--w-radius); font-size: 13px; max-height: 26rem; overflow: auto; }
         .table-wrap { overflow-x: auto; margin-top: 6px; }
         table { border-collapse: collapse; width: 100%; text-align: left; font-size: 12px; }
-        th, td { padding: 9px 8px; border-bottom: 1px solid var(--w-line); overflow-wrap: anywhere; }
+        th, td { padding: 9px 8px; border-bottom: 1px solid var(--w-line); overflow-wrap: anywhere; vertical-align: middle; }
         th { color: var(--w-muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; }
         #detail-output dd { overflow-wrap: anywhere; }
         @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
@@ -730,7 +1040,7 @@ class WifiHome extends HTMLElement {
 
         <section class="card" aria-labelledby="join-title">
           <h2 id="join-title">Connect to Wi-Fi</h2>
-          <p class="note">Local execution host only. Credentials route strictly through Present Auth (<code>--secret-key</code>) or explicit open-network mode. Connecting prepares a missing macOS native helper if needed.</p>
+          <p class="note">Local execution host only. Credentials route strictly through Present Auth (<code>--secret-key</code>) or explicit open-network mode. Tap <strong>Stage</strong> on any scanned network or enter an SSID below.</p>
           <form id="join-form" class="target-fields">
             <label>Network name<input id="join-ssid" list="join-networks" maxlength="32" autocomplete="off"><datalist id="join-networks"></datalist></label>
             <label>Credential<select id="join-mode"><option value="auth">Saved Auth credential</option><option value="open">Open network</option></select></label>
@@ -744,6 +1054,12 @@ class WifiHome extends HTMLElement {
       </div>
     `;
 
+    this.shadowRoot.querySelector("#detail-output").addEventListener("click", (event) => {
+      const btn = event.target?.closest?.("[data-stage-ssid]");
+      if (btn) {
+        this.stageNetwork(btn.getAttribute("data-stage-ssid"));
+      }
+    });
     this.shadowRoot.querySelector("#join-form").addEventListener("submit", (event) => {
       event.preventDefault();
       void this.joinNetwork();

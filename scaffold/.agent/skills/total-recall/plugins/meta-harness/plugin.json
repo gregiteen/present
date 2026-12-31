@@ -1,7 +1,8 @@
 {
   "id": "meta-harness",
   "name": "Metaharness",
-  "version": "0.5.85",
+  "version": "0.5.86",
+  "license": "MIT",
   "description": "Discover, configure, document, track, and run coding agent harnesses through Present across mesh nodes.",
   "configuration": {
     "fields": [
@@ -99,55 +100,55 @@
     "owned_commands": [
       {
         "pattern": "claude\\s+[^;&|]*(-p|--print)\\b",
-        "use": "total-recall meta-harness route \"<task>\" --execute --json"
+        "use": "present project-manager run --repo <repo> --objective \"<task>\" --execute"
       },
       {
         "pattern": "codex\\s+exec\\b",
-        "use": "total-recall meta-harness route \"<task>\" --execute --json"
+        "use": "present project-manager run --repo <repo> --objective \"<task>\" --execute"
       },
       {
         "pattern": "agy\\s+[^;&|]*(-p|--print)\\b",
-        "use": "total-recall meta-harness route \"<task>\" --execute --json"
+        "use": "present project-manager run --repo <repo> --objective \"<task>\" --execute"
       },
       {
         "pattern": "cursor-agent\\s",
-        "use": "total-recall meta-harness route \"<task>\" --execute --json"
+        "use": "present project-manager run --repo <repo> --objective \"<task>\" --execute"
       },
       {
         "pattern": "dsh\\s+[^;&|]*--profile\\s+headless\\b",
-        "use": "total-recall meta-harness route \"<task>\" --execute --json"
+        "use": "present project-manager run --repo <repo> --objective \"<task>\" --execute"
       },
       {
         "pattern": "grok\\s+[^;&|]*-p\\b",
-        "use": "total-recall meta-harness route \"<task>\" --execute --json"
+        "use": "present project-manager run --repo <repo> --objective \"<task>\" --execute"
       },
       {
         "pattern": "pi\\s+[^;&|]*--print\\b",
-        "use": "total-recall meta-harness route \"<task>\" --execute --json"
+        "use": "present project-manager run --repo <repo> --objective \"<task>\" --execute"
       },
       {
         "pattern": "hermes\\s+chat\\b",
-        "use": "total-recall meta-harness route \"<task>\" --execute --json"
+        "use": "present project-manager run --repo <repo> --objective \"<task>\" --execute"
       },
       {
         "pattern": "openclaw\\s+agent\\b",
-        "use": "total-recall meta-harness route \"<task>\" --execute --json"
+        "use": "present project-manager run --repo <repo> --objective \"<task>\" --execute"
       },
       {
         "pattern": "aider\\s+[^;&|]*--message\\b",
-        "use": "total-recall meta-harness route \"<task>\" --execute --json"
+        "use": "present project-manager run --repo <repo> --objective \"<task>\" --execute"
       },
       {
         "pattern": "goose\\s+run\\b",
-        "use": "total-recall meta-harness route \"<task>\" --execute --json"
+        "use": "present project-manager run --repo <repo> --objective \"<task>\" --execute"
       },
       {
         "pattern": "cline\\s+task\\b",
-        "use": "total-recall meta-harness route \"<task>\" --execute --json"
+        "use": "present project-manager run --repo <repo> --objective \"<task>\" --execute"
       },
       {
         "pattern": "muse\\s+exec\\b",
-        "use": "total-recall meta-harness route \"<task>\" --execute --json"
+        "use": "present project-manager run --repo <repo> --objective \"<task>\" --execute"
       }
     ]
   },
@@ -2375,6 +2376,39 @@
           }
         ],
         "timeout_ms": 600000
+      },
+      {
+        "name": "analytics",
+        "description": "Read per-run Context Loading Graphs, token burn velocity, dead-context slice detection, stage latency funnels, and sync empirical learnings to Project Manager",
+        "effect": "read",
+        "output": "json",
+        "args": [
+          {
+            "name": "job",
+            "flag": "--job",
+            "type": "string",
+            "label": "Specific Metaharness job ID for Context Loading Graph inspection"
+          },
+          {
+            "name": "repo",
+            "flag": "--repo",
+            "type": "string",
+            "label": "Filter analytics to one repository"
+          },
+          {
+            "name": "windowDays",
+            "flag": "--window-days",
+            "type": "number",
+            "label": "Rolling analytics window in days (default 14)"
+          },
+          {
+            "name": "syncPm",
+            "flag": "--sync-pm",
+            "type": "boolean",
+            "label": "Push empirical Metaharness receipts into Project Manager learnings store"
+          }
+        ],
+        "timeout_ms": 60000
       }
     ]
   },
@@ -2433,7 +2467,7 @@
   "tasks": [
     {
       "intent": "Keep official agent documentation and Present integrations current",
-      "schedule": "0 4 * * 0",
+      "schedule": "0 4 * * *",
       "command": "maintenance",
       "placement": "selected-node",
       "timeout_ms": 600000

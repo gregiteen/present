@@ -1,9 +1,9 @@
 {
   "name": "tr-plugin-ssss",
-  "version": "0.2.12",
+  "version": "0.2.11",
   "private": true,
   "type": "module",
-  "description": "Canonical SSSS distribution, scaffolding and validation for Total Recall installations.",
+  "description": "Canonical SSSS distribution, scaffolding and validation for Present installations.",
   "files": [
     "assets/",
     "capability/",
@@ -23,5 +23,9 @@
   "dependencies": {
     "@gregiteen/ssss-cli": "0.18.0"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "peerDependencies": {
+    "@gregiteen/ssss-cli": "0.18.0",
+    "total-recall-brain": "3.52.47"
+  }
 }

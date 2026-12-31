@@ -1,7 +1,7 @@
 ---
 name: operator-alerts
 description: "Operator alert dispatcher across desktop notifications, SMS, and webhook endpoints with quiet hours."
-version: 1.1.22
+version: 1.1.21
 repo_scoped: false
 ---
 
@@ -11,7 +11,7 @@ Operator alert dispatcher across desktop notifications, SMS, and webhook endpoin
 
 ## When to Use
 
-Use the `operator-alerts` Total Recall plugin (`total-recall alerts`) instead of ad-hoc scripts or raw commands whenever working on operator alerts tasks.
+Use the `operator-alerts` Present plugin (`total-recall alerts`) instead of ad-hoc scripts or raw commands whenever working on operator alerts tasks.
 
 The scheduled reconciler checks active responses even while new attempts are rate-limited. It can stop an unattended Metaharness stall after a full dispatch lease and waits for terminal evidence before retrying the same alert. Jobs with pending operator questions or approvals keep waiting for the operator.
 
@@ -29,6 +29,11 @@ total-recall alerts push-subscribe --server ORIGIN --credential AUTH_NAME --json
 total-recall alerts push-unsubscribe --server ORIGIN --credential AUTH_NAME --id ID --json
 total-recall alerts telegram-replies  # Collect replies on the selected node
 total-recall alerts watch [--domains LIST] [--dry-run] [--json]  # Deduplicated, auto-clearing operational watch across verified plugins
+total-recall alerts responder-owner  # Inspect or set the alert responder owner node
+total-recall alerts incidents  # List active and recent alert incidents
+total-recall alerts acknowledge <id>  # Acknowledge an active incident
+total-recall alerts review-incident <id>  # Review one incident and its evidence
+total-recall alerts review-all  # Review all open alert incidents
 ```
 
 ## What deserves an alert

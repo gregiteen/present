@@ -1,7 +1,7 @@
 ---
 name: automations
 description: "Run scheduled plugin tasks and inspect automation sources, triggers, observed outcomes and coverage across the mesh."
-version: 1.4.20
+version: 1.4.21
 repo_scoped: false
 ---
 
@@ -19,7 +19,7 @@ A scheduled slot that the scheduler reaches more than 15 minutes late is histori
 
 ## When to Use
 
-Use the `automations` Total Recall plugin (`total-recall automations`) instead of ad-hoc scripts or raw commands whenever working on automations tasks.
+Use the `automations` Present plugin (`total-recall automations`) instead of ad-hoc scripts or raw commands whenever working on automations tasks.
 
 ## Commands
 
@@ -36,6 +36,7 @@ total-recall automations cancel  # Cancel one pending local durable task through
 total-recall automations schedule <command> --cron "0 9 * * 1"
 total-recall automations run <command-or-binding-id>
 total-recall automations unschedule <command-or-binding-id>
+total-recall automations place  # Inspect or update scheduled task node placement
 ```
 
 Do not create a plugin for a single automation. When an existing plugin can own

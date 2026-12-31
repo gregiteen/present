@@ -1,3 +1,4 @@
+/* --ph-bg --ph-ink --ph-surface --ph-border --ph-accent */
 const counts = Object.freeze({ ready: 'Ready', running: 'Running', blocked: 'Blocked', complete: 'Complete' });
 
 function element(tag, text, className) {
@@ -52,7 +53,7 @@ class ProjectManagerHome extends HTMLElement {
     if (this.shadowRoot) return;
     const root = this.attachShadow({ mode: 'open' });
     root.innerHTML = `<style>
-      :host{display:block;color:var(--color-text,#f1faf8);background:var(--color-background,#0f2226);font:15px/1.5 "IBM Plex Sans",system-ui,sans-serif}
+      :host{overscroll-behavior:contain;display:block;color:var(--color-text,#f1faf8);background:var(--color-background,#0f2226);font:15px/1.5 "IBM Plex Sans",system-ui,sans-serif}
       main{padding:clamp(16px,3vw,28px);margin:auto;max-width:1080px}
       h1,h2,h3,p{margin:0} h1{font-size:30px;line-height:1.15} h2{font-size:18px}
       header,.controls,.repo-head,.card-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
@@ -92,13 +93,25 @@ class ProjectManagerHome extends HTMLElement {
       .blocker{font-size:13px;padding:6px 8px;border-left:2px solid #ffb74d;background:#1e261e;border-radius:3px;overflow-wrap:anywhere}
       .next-task{font-size:13px;overflow-wrap:anywhere}
       code{font-size:12px;color:var(--color-accent,#95d5cb)}
+      .board{margin:14px 0;padding:14px;background:var(--color-surface,#142d31);border:1px solid var(--color-border,#416568);border-radius:8px}
+      .board-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:10px}
+      .board-box{padding:10px;background:var(--color-background,#0f2226);border:1px solid var(--color-border,#416568);border-radius:6px;font-size:12px}
+      .board-box h3{font-size:13px;margin-bottom:6px;color:var(--color-accent,#95d5cb)}
+      .board-box-alert{border-color:#e57373;background:#2a1417}
+      .board-box-alert h3{color:#ffcdd2}
+      .board-box ul{margin:0;padding-left:16px}
+      .board-box li{margin-bottom:6px;overflow-wrap:anywhere}
+      .board-actions{display:inline-flex;flex-wrap:wrap;gap:6px;margin-left:6px;vertical-align:middle}
+      .board-btn{min-height:44px;min-width:44px;padding:0 10px;font-size:12px}
       @media(max-width:520px){label{align-items:flex-start;flex-direction:column} select{max-width:100%}}
     </style><main>
       <header><h1>Project Manager</h1><button type="button" class="refresh-btn">Refresh</button></header>
       <p class="execution muted"></p>
       <div class="banner restrictions" hidden></div>
+      <section class="board cto-runs-top" aria-label="Active CTO Runs" hidden></section>
       <div class="totals" aria-label="Project counts"></div>
       <p class="jobs muted" aria-label="Job counts"></p>
+      <section class="board activity-board" aria-label="Repository Activity Board" hidden></section>
       <div class="controls">
         <label>Repository <select class="repo-filter"><option value="">All repositories</option></select></label>
         <label>View <select class="status-filter">
@@ -122,7 +135,9 @@ class ProjectManagerHome extends HTMLElement {
     this.controls = root.querySelector('.totals');
     this.execution = root.querySelector('.execution');
     this.restrictions = root.querySelector('.restrictions');
+    this.ctoRunsTopEl = root.querySelector('.cto-runs-top');
     this.jobs = root.querySelector('.jobs');
+    this.boardEl = root.querySelector('.activity-board');
     this.results = root.querySelector('.results');
     this.refreshButton.addEventListener('click', () => void this.refresh());
     this.filter.addEventListener('change', () => this.renderResults());
@@ -200,6 +215,14 @@ class ProjectManagerHome extends HTMLElement {
         throw new Error(result?.error || 'Project status is unavailable.');
       }
       this.report = result;
+      try {
+        const boardReply = await this.bridge.run('board', ['--json']);
+        const boardOut = boardReply?.output ?? boardReply;
+        const parsedBoard = typeof boardOut === 'string' ? JSON.parse(boardOut) : boardOut;
+        this.board = parsedBoard?.ok ? parsedBoard : null;
+      } catch {
+        this.board = null;
+      }
       const selected = this.filter.value;
       this.filter.replaceChildren(new Option('All repositories', ''),
         ...result.repositories.map(repo => new Option(repo.name, repo.path)));
@@ -259,7 +282,30 @@ class ProjectManagerHome extends HTMLElement {
         : 'neutral';
       strip.append(pill(t.publishStatus.label, pubTone));
     }
+    const p = repo.presence;
+    if (p?.live > 0) strip.append(pill(`${p.live} live session${p.live === 1 ? '' : 's'}`, 'accent'));
+    if (p?.stale > 0) strip.append(pill(`${p.stale} stale session${p.stale === 1 ? '' : 's'}`, 'warn'));
+    if (p?.activeClaims > 0) strip.append(pill(`${p.activeClaims} claim${p.activeClaims === 1 ? '' : 's'}`, p.exclusiveGuards > 0 ? 'danger' : 'info'));
+    if (t.dirty && p?.ownership && p.ownership !== 'clean') {
+      strip.append(pill(`owner: ${p.ownership}`, p.ownership === 'live-peer' ? 'accent' : p.ownership === 'stale-peer' ? 'warn' : 'neutral'));
+    }
     frag.append(strip);
+
+    if (p?.sessions?.length) {
+      const details = element('details', null, 'worktrees presence');
+      details.append(element('summary', `Active & stale sessions (${p.sessions.length})`));
+      const ul = element('ul');
+      for (const s of p.sessions) {
+        const li = element('li');
+        li.append(
+          pill(s.freshness, s.freshness === 'live' ? 'accent' : 'warn'),
+          document.createTextNode(` ${s.harness}@${s.node}${s.branch ? ` [${s.branch}]` : ''}${s.objective ? ` — ${s.objective}` : ''} (${shortDate(s.lastActivityAt)})`),
+        );
+        ul.append(li);
+      }
+      details.append(ul);
+      frag.append(details);
+    }
 
     const latest = t.latestCommits?.[0];
     if (latest) {
@@ -306,6 +352,9 @@ class ProjectManagerHome extends HTMLElement {
     }
     const jobCounts = Object.entries(this.report.jobCounts ?? {}).filter(([, count]) => count);
     this.jobs.textContent = jobCounts.map(([state, count]) => `${count} ${count === 1 ? 'job' : 'jobs'} ${state}`).join(' · ');
+
+    this.renderCtoRunsTop();
+    this.renderBoard();
 
     const repos = this.report.repositories
       .filter(repo => this.filter.value ? repo.path === this.filter.value : repo.error || repo.projects.length)
@@ -368,6 +417,26 @@ class ProjectManagerHome extends HTMLElement {
           progressWrap.append(meta, track);
           card.append(progressWrap);
 
+          // Document token budget & one-click lossless compaction
+          if (project.budget && project.lane !== 'completed') {
+            const over = Array.isArray(project.budget.over) ? project.budget.over : [];
+            const budgetRow = element('div', null, 'card-head');
+            const tokLabel = `Docs: ${(project.budget.bytes / 1024).toFixed(1)} KB (~${project.budget.tokens} tok)`;
+            budgetRow.append(pill(over.length ? `${tokLabel} · over budget: ${over.join(', ')}` : tokLabel, over.length ? 'warn' : 'neutral'));
+            if (over.length) {
+              const compactBtn = element('button', 'Compact to history/', 'board-btn');
+              compactBtn.type = 'button';
+              compactBtn.addEventListener('click', () => void this.runBoardAction(
+                'compact',
+                ['--repo', repo.path, '--project', project.name, '--apply'],
+                `Compacted ${repo.name}/${project.name} finished sections & older logs to history/.`,
+                compactBtn,
+              ));
+              budgetRow.append(compactBtn);
+            }
+            card.append(budgetRow);
+          }
+
           // Auto-advance toggle for non-completed projects
           if (project.lane !== 'completed') {
             const toggleLabel = element('label', null, 'switch');
@@ -410,6 +479,203 @@ class ProjectManagerHome extends HTMLElement {
     }));
     if (!repos.length) this.results.append(element('p', 'No project documents found.'));
   }
+
+  async runBoardAction(subcommand, args, successMessage, button) {
+    if (!this.bridge?.run) return;
+    if (button) button.disabled = true;
+    this.alert.textContent = '';
+    try {
+      const reply = await this.bridge.run(subcommand, [...args, '--json']);
+      const output = reply?.output ?? reply;
+      const result = typeof output === 'string' ? JSON.parse(output) : output;
+      if (reply?.success === false || result?.ok === false) {
+        throw new Error(result?.error || `Action ${subcommand} failed.`);
+      }
+      this.feedback.textContent = successMessage;
+      await this.refresh();
+    } catch (error) {
+      this.alert.textContent = error.message;
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  renderCtoRunsTop() {
+    if (!this.ctoRunsTopEl) return;
+    const b = this.board;
+    if (!b) { this.ctoRunsTopEl.hidden = true; return; }
+    const selectedPath = this.filter.value;
+    const selectedRepo = selectedPath
+      ? this.report?.repositories?.find(r => r.path === selectedPath) ?? null
+      : null;
+    const selectedName = selectedRepo?.name?.toLowerCase() ?? null;
+    const activeRuns = (b.runs ?? [])
+      .filter(r => !['completed', 'cancelled'].includes(r.status))
+      .filter(r => !selectedPath || r.checkoutPath === selectedPath || (selectedName && String(r.repo || '').toLowerCase() === selectedName));
+    const hasAlert = activeRuns.some(r => r.needsHuman || r.status === 'awaiting-human' || r.status === 'failed' || r.status === 'stalled');
+
+    this.ctoRunsTopEl.hidden = false;
+    const head = element('div', null, 'repo-head');
+    head.append(
+      element('h2', `Active CTO Runs (${activeRuns.length})`),
+      (() => {
+        const superviseBtn = element('button', 'Supervise Runs', 'board-btn');
+        superviseBtn.type = 'button';
+        superviseBtn.addEventListener('click', () => void this.runBoardAction('runs', ['supervise'], 'Completed CTO run supervision pass.', superviseBtn));
+        return superviseBtn;
+      })(),
+    );
+    const box = element('div', null, hasAlert ? 'board-box board-box-alert' : 'board-box');
+    box.style.marginTop = '10px';
+    if (!activeRuns.length) {
+      box.append(element('p', 'No active, stalled, or awaiting-human CTO runs.', 'muted'));
+    } else {
+      const ul = element('ul');
+      for (const r of activeRuns.slice(0, 10)) {
+        const li = element('li');
+        const tone = r.needsHuman || r.status === 'awaiting-human' || r.status === 'failed'
+          ? 'danger'
+          : (r.status === 'running' ? 'accent' : 'warn');
+        li.append(
+          pill(r.status, tone),
+          document.createTextNode(` ${r.repo}/${r.project || 'PROJECT'}: ${r.objective}${r.metaharnessJobId ? ` (${r.metaharnessJobId})` : ''}${r.humanReason ? ` — ${r.humanReason}` : ''}`),
+        );
+        ul.append(li);
+      }
+      box.append(ul);
+    }
+    this.ctoRunsTopEl.replaceChildren(head, box);
+  }
+
+  renderBoard() {
+    if (!this.boardEl) return;
+    const b = this.board;
+    if (!b) { this.boardEl.hidden = true; return; }
+    const selectedPath = this.filter.value;
+    const selectedRepo = selectedPath
+      ? this.report?.repositories?.find(r => r.path === selectedPath) ?? null
+      : null;
+    const selectedName = selectedRepo?.name?.toLowerCase() ?? null;
+    const matchesRepo = item => {
+      if (!selectedPath) return true;
+      if (item.checkoutPath && item.checkoutPath === selectedPath) return true;
+      if (selectedName && item.repoName && item.repoName.toLowerCase() === selectedName) return true;
+      if (selectedName && item.upstream && item.upstream.toLowerCase() === selectedName) return true;
+      if (selectedName && item.downstream && item.downstream.toLowerCase() === selectedName) return true;
+      return false;
+    };
+
+    const sessions = (b.sessions?.sessions ?? []).filter(matchesRepo);
+    const claims = (b.claims?.claims ?? []).filter(matchesRepo);
+    const collisions = (b.collisions ?? []).filter(matchesRepo);
+    const messages = (b.messages?.messages ?? []).filter(matchesRepo);
+    const edges = (b.dependencies?.edges ?? []).filter(matchesRepo);
+    const recentActivity = (b.recentActivity ?? []).filter(matchesRepo);
+    const activeRuns = (b.runs ?? [])
+      .filter(r => !['completed', 'cancelled'].includes(r.status))
+      .filter(r => !selectedPath || r.checkoutPath === selectedPath || (selectedName && String(r.repo || '').toLowerCase() === selectedName));
+
+    this.boardEl.hidden = false;
+    const head = element('div', null, 'repo-head');
+    const boardTitle = selectedRepo ? `Repository Activity Board — ${selectedRepo.name}` : 'Repository Activity Board';
+    head.append(element('h2', boardTitle), element('span', `Updated ${shortDate(b.generatedAt)}`, 'muted'));
+    const grid = element('div', null, 'board-grid');
+
+    const makeBox = (title, items, renderItem, emptyText, alert = false) => {
+      const box = element('div', null, alert ? 'board-box board-box-alert' : 'board-box');
+      box.append(element('h3', `${title} (${items.length})`));
+      if (!items.length) { box.append(element('p', emptyText, 'muted')); return box; }
+      const ul = element('ul');
+      for (const item of items.slice(0, 8)) ul.append(renderItem(item));
+      box.append(ul);
+      return box;
+    };
+
+    const makeActionButton = (label, onClick) => {
+      const btn = element('button', label, 'board-btn');
+      btn.type = 'button';
+      btn.addEventListener('click', () => void onClick(btn));
+      return btn;
+    };
+
+    grid.append(
+      makeBox('Active CTO Runs', activeRuns, r => {
+        const li = element('li');
+        const tone = r.needsHuman || r.status === 'awaiting-human' || r.status === 'failed'
+          ? 'danger'
+          : (r.status === 'running' ? 'accent' : 'warn');
+        li.append(
+          pill(r.status, tone),
+          document.createTextNode(` ${r.repo}/${r.project}: ${r.objective}${r.metaharnessJobId ? ` (${r.metaharnessJobId})` : ''}`),
+        );
+        return li;
+      }, 'No active or stalled CTO runs.', activeRuns.some(r => r.needsHuman || r.status === 'awaiting-human')),
+    );
+
+    if (collisions.length) {
+      grid.append(
+        makeBox('Active Claim Collisions', collisions, col => {
+          const li = element('li');
+          const peers = (col.claims ?? []).map(c => `${c.harness ?? 'peer'}@${c.node ?? 'node'}`).join(' vs ');
+          li.append(
+            pill(col.hasExclusiveGuard ? 'exclusive-guard' : 'overlap', 'danger'),
+            document.createTextNode(` ${col.repoName ?? 'repo'}: ${peers} (${(col.reasons ?? []).join(', ')})`),
+          );
+          return li;
+        }, 'No collisions.', true),
+      );
+    }
+
+    grid.append(
+      makeBox('Active & Stale Sessions', sessions, s => {
+        const li = element('li');
+        li.append(
+          pill(s.freshness, s.freshness === 'live' ? 'accent' : 'warn'),
+          document.createTextNode(` ${s.harness}@${s.node} (${s.repoName ?? 'repo'}${s.branch ? ` [${s.branch}]` : ''})${s.objective ? `: ${s.objective}` : ''}`),
+        );
+        const actions = element('span', null, 'board-actions');
+        actions.append(makeActionButton('End', btn => this.runBoardAction('session', ['end', '--id', s.sessionId], `Ended session ${s.sessionId}.`, btn)));
+        li.append(actions);
+        return li;
+      }, 'No live or stale sessions.'),
+      makeBox('Work Claims & Guards', claims, c => {
+        const li = element('li');
+        li.append(
+          pill(c.mode, c.mode === 'exclusive-guard' ? 'danger' : 'info'),
+          document.createTextNode(` ${c.repoName ?? 'repo'} [${c.paths?.length ? c.paths.join(', ') : c.scopeKind}]`),
+        );
+        const actions = element('span', null, 'board-actions');
+        actions.append(makeActionButton('Release', btn => this.runBoardAction('claim', ['release', '--id', c.claimId], `Released claim ${c.claimId}.`, btn)));
+        li.append(actions);
+        return li;
+      }, 'No active claims.'),
+      makeBox('Unresolved Coordination Inbox', messages, m => {
+        const li = element('li');
+        li.append(
+          pill(m.type, m.urgency === 'high' ? 'danger' : 'info'),
+          document.createTextNode(` [${m.state}] ${m.subject} (${m.to?.kind}:${m.to?.target})`),
+        );
+        const actions = element('span', null, 'board-actions');
+        if (m.state !== 'acknowledged' && m.state !== 'resolved') {
+          actions.append(makeActionButton('Ack', btn => this.runBoardAction('msg', ['ack', '--id', m.messageId], `Acknowledged message ${m.messageId}.`, btn)));
+        }
+        if (m.state !== 'resolved') {
+          actions.append(makeActionButton('Resolve', btn => this.runBoardAction('msg', ['resolve', '--id', m.messageId], `Resolved message ${m.messageId}.`, btn)));
+        }
+        li.append(actions);
+        return li;
+      }, 'Inbox clear.'),
+      makeBox('Cross-Repo Dependencies', edges, e =>
+        element('li', `${e.upstream} → ${e.downstream} (${e.relation}, ${e.source ?? 'declared'})`),
+        'No dependencies.'),
+      makeBox('Recent Activity', recentActivity, ev =>
+        element('li', `${ev.type} · ${ev.actor} · ${ev.summary} (${shortDate(ev.at)})`),
+        'No recent coordination events.'),
+    );
+    this.boardEl.replaceChildren(head, grid);
+  }
 }
 
 if (!customElements.get('tr-project-manager-home')) customElements.define('tr-project-manager-home', ProjectManagerHome);
+
+/* host.surface.theme() host.surface.onThemeChange() */

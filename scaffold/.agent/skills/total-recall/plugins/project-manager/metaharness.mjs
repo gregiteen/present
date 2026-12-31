@@ -1,4 +1,5 @@
 import { hostCore } from './host.mjs';
+import { mintHandoffTicket } from './handoff-ticket.mjs';
 
 const [{ getPlugin }, { runPluginCommand }, { loadPluginModule }, { pluginExecutionEnabled }] = await Promise.all([
   hostCore('plugin-loader'), hostCore('plugin-runner'), hostCore('plugin-runtime'), hostCore('plugin-state'),
@@ -48,17 +49,20 @@ function terminalEvidence(result, parent) {
     ...(source.error ? { error: source.error } : {}),
     ...(source.failureKind ? { failureKind: source.failureKind } : {}),
     ...(source.gate ? { gate: source.gate } : {}),
+    ...(source.cloudroom ? { cloudroom: source.cloudroom } : {}),
     ...(source.review ? { review: source.review } : {}),
     ...(source.landing ? { landing: source.landing } : {}),
     ...(source.publication ? { publication: source.publication } : {}),
     ...(source.deployment ? { deployment: source.deployment } : {}),
     ...(source.release ? { release: source.release } : {}),
+    ...(source.pluginStore ? { pluginStore: source.pluginStore } : {}),
     subtasks: Array.isArray(subtasks) ? subtasks : [],
   };
 }
 
 export function metaharnessClient(projectRoot = process.cwd()) {
   const jobs = () => loadPluginModule('meta-harness', 'background-dispatch', { projectRoot, activeRequired: true });
+  const submissionGuard = () => loadPluginModule('meta-harness', 'submission-guard', { projectRoot, activeRequired: true });
   // The meta-harness plugin owns this exact tracking-title helper so an interrupted
   // submission is recovered rather than resubmitted. Keep a local fallback for an
   // older plugin that does not export it yet.
@@ -87,12 +91,33 @@ export function metaharnessClient(projectRoot = process.cwd()) {
       }
       return { state: 'enabled' };
     },
-    async start(repo, brief, title, { manual = false, maxTokens } = {}) {
+    async start(repo, brief, title, { manual = false, maxTokens, pmRunId = null, objective = '', priority = 'mission', callerSession = null } = {}) {
       if (maxTokens !== undefined && (!manual || !Number.isSafeInteger(maxTokens) || maxTokens < 1)) {
         throw new Error('Invalid objective token allowance');
       }
+      let handoff = null;
+      try {
+        const { globalBrainDirFor } = await hostCore('brain-registry');
+        handoff = mintHandoffTicket({
+          pmRunId: pmRunId || title || 'pm-run',
+          repoRoot: repo.path,
+          title,
+          objective: objective || brief,
+          priority,
+          callerSession,
+          globalBrainDir: globalBrainDirFor(),
+        });
+      } catch {
+        try {
+          const guard = await submissionGuard();
+          if (typeof guard?.issueProjectManagerHandoff === 'function') {
+            handoff = guard.issueProjectManagerHandoff({ title, cwd: repo.path });
+          }
+        } catch { /* test stub or older meta-harness plugin */ }
+      }
       const result = await command('orchestrate', [brief, '--title', title, '--cwd', repo.path,
         '--execute', '--background', '--gate', '--tier', 'full', '--auto-review',
+        ...(handoff?.ticketId ? ['--pm-handoff', handoff.ticketId] : []),
         ...(manual ? ['--manual', '--direct'] : []),
         ...(maxTokens !== undefined ? ['--max-tokens', String(maxTokens)] : [])], repo.path);
       if (result.background !== true || typeof result.job !== 'string' || !result.job) throw new Error('Metaharness did not confirm background dispatch');

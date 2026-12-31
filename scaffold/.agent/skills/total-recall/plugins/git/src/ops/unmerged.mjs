@@ -69,7 +69,14 @@ export function inspectUnmerged(directory, ctx) {
   const root = gitText(local, ['rev-parse', '--path-format=absolute', '--show-toplevel']).trim();
   report.path = root;
   const base = defaultBranch(local);
-  if (!base) return { ...report, error: 'No default branch (no origin/HEAD, main, master or init.defaultBranch)' };
+  if (!base) {
+    const sym = local.git(['symbolic-ref', '--quiet', '--short', 'HEAD']);
+    const hasRefs = local.git(['for-each-ref', '--count=1', 'refs/heads', 'refs/remotes']);
+    if (sym.status === 0 && hasRefs.status === 0 && !hasRefs.stdout.trim()) {
+      return { ...report, defaultBranch: sym.stdout.trim() || null, unborn: true };
+    }
+    return { ...report, error: 'No default branch (no origin/HEAD, main, master or init.defaultBranch)' };
+  }
   report.defaultBranch = base.name;
   const keep = new Set(local.git(['config', '--get-all', 'totalrecall.keepBranch']).stdout?.split('\n').map(s => s.trim()).filter(Boolean) || []);
 
@@ -158,7 +165,11 @@ async function run(args, ctx) {
     if (args.includes('--registered')) ({ directories, errors: registryErrors } = registeredRepositories(ctx));
     else {
       const top = ctx.git(['rev-parse', '--path-format=absolute', '--show-toplevel']);
-      if (top.status !== 0) throw new Error('Not inside a git repository; use --registered for every registered repository');
+      if (top.status !== 0) {
+        const summary = 'Not a git repository; unmerged branch checks apply to repositories.';
+        output(ctx, { ok: true, outstanding: 0, summary, repositories: [] }, summary);
+        return 0;
+      }
       directories = [top.stdout.trim()];
     }
     const repositories = directories.map(directory => {

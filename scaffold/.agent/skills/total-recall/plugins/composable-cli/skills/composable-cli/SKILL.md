@@ -1,16 +1,16 @@
 ---
 name: composable-cli
-description: "Total Recall composable CLI plugin: create, compose, register, test and safely run custom verbs; every command listed in the instruction surfaces."
-version: 0.4.8
+description: "Present composable CLI plugin: create, compose, register, test and safely run custom verbs; every command listed in the instruction surfaces."
+version: 0.4.9
 ---
 
 # Composable CLI
 
-Total Recall composable CLI plugin: create, compose, register, test and safely run custom verbs.
+Present composable CLI plugin: create, compose, register, test and safely run custom verbs.
 
 ## Usage
 
-This skill is provided by the `composable-cli` Total Recall capability plugin.
+This skill is provided by the `composable-cli` Present capability plugin.
 
 ### Composable CLI
 ```bash
@@ -21,6 +21,10 @@ npx total-recall composable-cli show <name> [--json]
 npx total-recall composable-cli history <name>
 npx total-recall composable-cli upgrade <name>
 npx total-recall composable-cli promote <name> --to-plugin <dir>
+npx total-recall composable-cli remove <name>  # Remove a registered command
+npx total-recall composable-cli test-path <path>  # Run test verification against a command script path
+npx total-recall composable-cli library [--json]  # Inspect the registered composable command library
+npx total-recall composable-cli mesh-sync [--nodes <ip1,ip2>] [--no-index] [--json]
 ```
 
 ### Commands (via `total-recall`)
@@ -46,7 +50,7 @@ An app's CLI is built with Composable CLI, never as a hand-rolled script. Declar
 
 `total-recall composable-cli list --json` includes the source file for each match. `total-recall command list --json` returns one row per effective command with its shadowed scopes. Native command failures send diagnostics to stderr even when `--json` is set.
 
-The plugin checks local store entries, released entries, and legacy folders within each scope. Preview imports with `migrate --dry-run`. Keep legacy folders until Total Recall core dispatch and compiled catalogs support the store. `release` builds the local bundle and `sync` verifies its hashes before replacing the read-only copy for the selected node.
+The plugin checks local store entries, released entries, and legacy folders within each scope. Preview imports with `migrate --dry-run`. Keep legacy folders until Present core dispatch and compiled catalogs support the store. `release` builds the local bundle and `sync` verifies its hashes before replacing the read-only copy for the selected node.
 
 ### v2 Command Contract
 Commands export `meta` and a default function:

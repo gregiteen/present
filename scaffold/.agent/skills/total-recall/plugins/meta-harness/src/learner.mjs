@@ -31,6 +31,7 @@ export async function voidReceipts({ ids = [], reason = '' } = {}) {
 
 export async function recordRunReceipt(receipt = {}) {
   if (!receipt.harness) throw new Error('A run receipt must name its harness');
+  const intOrUndef = v => (Number.isSafeInteger(v) && v >= 0 ? v : undefined);
   const entry = {
     id: receipt.id || `run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     timestamp: new Date().toISOString(),
@@ -44,12 +45,37 @@ export async function recordRunReceipt(receipt = {}) {
     node: receipt.node || 'local',
     ...(typeof receipt.sessionId === 'string' && receipt.sessionId ? { sessionId: receipt.sessionId } : {}),
     ...(typeof receipt.jobId === 'string' && receipt.jobId ? { jobId: receipt.jobId } : {}),
+    ...(typeof receipt.pmRunId === 'string' && receipt.pmRunId ? { pmRunId: receipt.pmRunId } : {}),
+    ...(typeof receipt.repo === 'string' && receipt.repo ? { repo: receipt.repo } : {}),
+    ...(typeof receipt.project === 'string' && receipt.project ? { project: receipt.project } : {}),
+    ...(typeof receipt.taskId === 'string' && receipt.taskId ? { taskId: receipt.taskId } : {}),
     task: String(receipt.task || '').slice(0, 300),
     complexityScore: receipt.complexityScore ?? null,
     success: receipt.success === true,
     durationMs: receipt.durationMs || 0,
     failureKind: receipt.failureKind || null,
     ...(receipt.billingMode ? { billingMode: receipt.billingMode } : {}),
+    ...(intOrUndef(receipt.inputTokens) !== undefined ? { inputTokens: intOrUndef(receipt.inputTokens) } : {}),
+    ...(intOrUndef(receipt.cachedInputTokens) !== undefined ? { cachedInputTokens: intOrUndef(receipt.cachedInputTokens) } : {}),
+    ...(intOrUndef(receipt.outputTokens) !== undefined ? { outputTokens: intOrUndef(receipt.outputTokens) } : {}),
+    ...(intOrUndef(receipt.reasoningTokens) !== undefined ? { reasoningTokens: intOrUndef(receipt.reasoningTokens) } : {}),
+    ...(intOrUndef(receipt.totalTokens) !== undefined ? { totalTokens: intOrUndef(receipt.totalTokens) } : {}),
+    ...(intOrUndef(receipt.peakContextTokens) !== undefined ? { peakContextTokens: intOrUndef(receipt.peakContextTokens) } : {}),
+    ...(intOrUndef(receipt.presentContextTokens) !== undefined ? { presentContextTokens: intOrUndef(receipt.presentContextTokens) } : {}),
+    ...(intOrUndef(receipt.duplicateContextTokens) !== undefined ? { duplicateContextTokens: intOrUndef(receipt.duplicateContextTokens) } : {}),
+    ...(Array.isArray(receipt.contextSlices) && receipt.contextSlices.length ? {
+      contextSlices: receipt.contextSlices.slice(0, 32).map(s => ({
+        source: String(s.source || '').slice(0, 64),
+        label: String(s.label || '').slice(0, 120),
+        tokensAdded: intOrUndef(s.tokensAdded) ?? 0,
+        duplicateTokens: intOrUndef(s.duplicateTokens) ?? 0,
+        offsetMs: intOrUndef(s.offsetMs) ?? 0,
+      })),
+    } : {}),
+    ...(Array.isArray(receipt.deadContextSlices) && receipt.deadContextSlices.length ? {
+      deadContextSlices: receipt.deadContextSlices.slice(0, 16).map(s => String(s).slice(0, 80)),
+    } : {}),
+    ...(receipt.stageDurationsMs && typeof receipt.stageDurationsMs === 'object' ? { stageDurationsMs: receipt.stageDurationsMs } : {}),
     ...(Array.isArray(receipt.tools) && receipt.tools.length ? { tools: receipt.tools.map(({ tool, status, exitCode }) =>
       ({ tool, status, ...(Number.isInteger(exitCode) ? { exitCode } : {}) })) } : {}),
     error: receipt.error ? String(receipt.error).slice(0, 500) : null,
@@ -219,4 +245,48 @@ export async function learnFromHistory() {
   const scorecard = computeEmpiricalScorecard(entries);
   const proposals = proposalsFrom(scorecard, entries);
   return { ok: true, totalHistoryRuns: entries.length, scorecard, walls: activeQuotaWalls(entries), authWalls: activeAuthWalls(entries), credentialBlocks: activeCredentialBlocks(entries), proposals };
+}
+
+const INTERNAL_BG_ROLES = new Set(['Reasoning', 'QuotaProbe', 'Lesson Review']);
+
+/**
+ * Exponential backoff & circuit breaker for background Reasoning / QuotaProbe retry storms.
+ * Inspects recent internal receipts newest-first; once consecutive failures reach `maxConsecutiveFailures`
+ * within `windowMs`, opens the breaker with exponential cooldown up to `maxCooldownMs`.
+ */
+export function evaluateBackgroundReasoningBreaker(entries = [], {
+  now = Date.now(),
+  windowMs = 15 * 60_000,
+  maxConsecutiveFailures = 3,
+  baseCooldownMs = 5 * 60_000,
+  maxCooldownMs = 60 * 60_000,
+} = {}) {
+  const relevant = (Array.isArray(entries) ? entries : [])
+    .filter(run => run && INTERNAL_BG_ROLES.has(run.role))
+    .sort((a, b) => Date.parse(b.timestamp || 0) - Date.parse(a.timestamp || 0));
+  let consecutiveFailures = 0;
+  let latestFailureAt = null;
+  for (const run of relevant) {
+    const ts = Date.parse(run.timestamp || 0);
+    if (!Number.isFinite(ts) || now - ts > windowMs) break;
+    if (run.success === true) break;
+    consecutiveFailures += 1;
+    if (latestFailureAt === null) latestFailureAt = ts;
+  }
+  if (consecutiveFailures < maxConsecutiveFailures || latestFailureAt === null) {
+    return { open: false, consecutiveFailures, retryAfterMs: 0, retryAfter: null };
+  }
+  const cooldownMs = Math.min(maxCooldownMs, baseCooldownMs * 2 ** Math.min(10, consecutiveFailures - maxConsecutiveFailures));
+  const retryAt = latestFailureAt + cooldownMs;
+  if (now >= retryAt) {
+    return { open: false, consecutiveFailures, retryAfterMs: 0, retryAfter: null };
+  }
+  const retryAfterMs = retryAt - now;
+  return {
+    open: true,
+    consecutiveFailures,
+    retryAfterMs,
+    retryAfter: new Date(retryAt).toISOString(),
+    reason: `Background reasoning circuit breaker open after ${consecutiveFailures} consecutive failures in ${Math.round(windowMs / 60_000)}m; cooling down for ${Math.ceil(retryAfterMs / 1000)}s.`,
+  };
 }

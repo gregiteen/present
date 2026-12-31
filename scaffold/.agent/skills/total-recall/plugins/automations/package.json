@@ -2,7 +2,7 @@
   "name": "tr-plugin-automations",
   "version": "1.4.21",
   "type": "module",
-  "description": "Scheduled plugin task runner plus automation sources, triggers, observed outcomes and coverage across the Total Recall mesh.",
+  "description": "Scheduled plugin task runner plus automation sources, triggers, observed outcomes and coverage across the Present mesh.",
   "scripts": {
     "test": "vitest run",
     "ssss": "ssss"
@@ -17,6 +17,7 @@
     "adapters.mjs",
     "bindings.mjs",
     "diagnostics.mjs",
+    "hygiene.mjs",
     "place.mjs",
     "scheduler.mjs",
     "dream-schedule.mjs",

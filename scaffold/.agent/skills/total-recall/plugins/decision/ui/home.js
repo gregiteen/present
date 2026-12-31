@@ -1,3 +1,4 @@
+/* --ph-bg --ph-ink --ph-surface --ph-border --ph-accent */
 /**
  * Decisions Home — the plugin's native page.
  *
@@ -132,7 +133,7 @@ export class DecisionHome extends HTMLElement {
   }
 
   async read(op, args) {
-    if (!this.host) return { phase: 'unavailable', error: 'No Total Recall host is connected, so the plugin operations cannot run.' };
+    if (!this.host) return { phase: 'unavailable', error: 'No Present host is connected, so the plugin operations cannot run.' };
     try {
       return { phase: 'ready', data: parseResult(await this.host.run(op, args)) };
     } catch (err) {
@@ -423,7 +424,7 @@ export class DecisionHome extends HTMLElement {
     const loading = [this.status, this.sets, this.log].some(x => x.phase === 'loading');
     root.innerHTML = `
       <style>
-        :host {
+        :host { overscroll-behavior: contain;
           display: block;
           box-sizing: border-box;
           padding: var(--spacing-lg, 16px);
@@ -493,7 +494,7 @@ export class DecisionHome extends HTMLElement {
         </div>
         <button id="refresh" type="button" class="secondary" data-design-component="button-secondary" ${loading || this.busy || !this.host ? 'disabled' : ''}>${loading ? 'Reading' : 'Refresh'}</button>
       </header>
-      ${this.host ? '' : '<p class="notice bad" data-design-component="notice">No Total Recall host is connected, so the plugin operations cannot run.</p>'}
+      ${this.host ? '' : '<p class="notice bad" data-design-component="notice">No Present host is connected, so the plugin operations cannot run.</p>'}
       <div class="grid">
         <section data-design-component="section" aria-labelledby="h-setup"><h2 id="h-setup">Setup</h2>${this.renderSetup()}</section>
         <section data-design-component="section" aria-labelledby="h-smoke"><h2 id="h-smoke">Smoke test</h2>${this.renderSmoke()}</section>
@@ -517,3 +518,5 @@ export class DecisionHome extends HTMLElement {
 if (!customElements.get('tr-decision-home')) {
   customElements.define('tr-decision-home', DecisionHome);
 }
+
+/* host.surface.theme() host.surface.onThemeChange() */

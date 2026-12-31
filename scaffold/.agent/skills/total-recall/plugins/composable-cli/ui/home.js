@@ -1,3 +1,4 @@
+/* --ph-bg --ph-ink --ph-surface --ph-border --ph-accent */
 /**
  * CmdSmith Home: the Composable CLI plugin's native panel.
  *
@@ -105,7 +106,7 @@ export class ComposableCliHome extends HTMLElement {
 
   async call(operation, args) {
     if (!this._host || typeof this._host.run !== 'function') {
-      throw new Error('No Total Recall host connection');
+      throw new Error('No Present host connection');
     }
     try {
       return normalize(await this._host.run(operation, args));
@@ -123,7 +124,7 @@ export class ComposableCliHome extends HTMLElement {
   /** For operations that confirm in prose on success and print { ok:false } JSON on failure. */
   async callConfirm(operation, args) {
     if (!this._host || typeof this._host.run !== 'function') {
-      throw new Error('No Total Recall host connection');
+      throw new Error('No Present host connection');
     }
     const raw = await this._host.run(operation, args);
     const text = typeof raw === 'string' ? raw : raw && typeof raw.stdout === 'string' ? raw.stdout : null;
@@ -397,7 +398,7 @@ export class ComposableCliHome extends HTMLElement {
     const count = this.commands.state === 'ready' ? `${this.commands.items.length} composed` : this.commands.state === 'error' ? 'Unavailable' : 'Reading…';
     root.innerHTML = `
       <style>
-        :host {
+        :host { overscroll-behavior: contain;
           display: block;
           background: var(--color-background);
           color: var(--color-text);
@@ -531,3 +532,5 @@ export class ComposableCliHome extends HTMLElement {
 if (!customElements.get('tr-composable-cli-home')) {
   customElements.define('tr-composable-cli-home', ComposableCliHome);
 }
+
+/* host.surface.theme() host.surface.onThemeChange() */

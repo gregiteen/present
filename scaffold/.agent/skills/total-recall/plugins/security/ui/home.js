@@ -1,3 +1,4 @@
+/* --ph-bg --ph-ink --ph-surface --ph-border --ph-accent */
 const PLATFORM_LABELS = {
   darwin: 'macOS', linux: 'Linux', win32: 'Windows', android: 'Android',
 };
@@ -21,7 +22,7 @@ const ASSESSMENTS = new Set(['machine', 'network', 'fleet', 'plugins', 'audit', 
 
 const MARKUP = [
   '<style>',
-  ':host{display:block;color:var(--color-text,#22342d);background:var(--color-background,#f4f0e6);font:var(--typography-body-font-size,15px)/1.55 var(--typography-body-font-family,system-ui,sans-serif)}',
+  ':host{overscroll-behavior:contain;display:block;color:var(--color-text,#22342d);background:var(--color-background,#f4f0e6);font:var(--typography-body-font-size,15px)/1.55 var(--typography-body-font-family,system-ui,sans-serif)}',
   '*{box-sizing:border-box}main{max-width:68rem;margin:auto;padding:clamp(16px,4vw,42px)}',
   'header{display:grid;grid-template-columns:1fr auto;align-items:start;gap:var(--spacing-md,16px);border-bottom:2px solid var(--color-primary,#31564b);padding-bottom:var(--spacing-lg,22px)}',
   '.mark{letter-spacing:.14em;font-weight:700;text-transform:uppercase;font-size:.72em;color:var(--color-primary,#31564b)}',
@@ -40,7 +41,7 @@ const MARKUP = [
   '@media(max-width:620px){header,.workbench{grid-template-columns:1fr}header>button{justify-self:start}}',
   '</style>',
   '<main aria-label="Security evidence desk">',
-  '<header><div><div class="mark">Total Recall · Security</div><h2>Evidence desk</h2><p>Choose what to inspect, then review the observed scope.</p></div><button type="button" id="refresh-status">Refresh status</button></header>',
+  '<header><div><div class="mark">Present · Security</div><h2>Evidence desk</h2><p>Choose what to inspect, then review the observed scope.</p></div><button type="button" id="refresh-status">Refresh status</button></header>',
   '<dl aria-label="Local capability status"><div><dt>Runtime platform</dt><dd id="platform">Checking…</dd></div><div><dt>Assessment profiles</dt><dd id="profiles">Checking…</dd></div><div><dt>Session owner</dt><dd id="auth">Checking…</dd></div></dl>',
   '<p id="local-state" role="status">Reading local capability metadata…</p>',
   '<div class="workbench"><section aria-label="Start an assessment">',
@@ -281,3 +282,5 @@ export class SecurityHome extends HTMLElement {
   }
 }
 if (!customElements.get('tr-security-home')) customElements.define('tr-security-home', SecurityHome);
+
+/* host.surface.theme() host.surface.onThemeChange() */

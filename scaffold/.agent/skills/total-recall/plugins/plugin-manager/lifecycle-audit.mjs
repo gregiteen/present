@@ -356,6 +356,49 @@ function resolveConfinedFile(checkoutReal, candidatePath) {
   return { found: real, escaped: false };
 }
 
+function extractFrontmatterVersion(markdown) {
+  if (typeof markdown !== "string") return null;
+  const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+  if (!match) return null;
+  const block = match[1];
+  const metaMatch = block.match(/^\s*metadata\s*:\s*\r?\n((?:[ \t]+.+\r?\n?)*)/m);
+  if (metaMatch) {
+    const nested = metaMatch[1].match(/^\s+version\s*:\s*["']?([^"'\r\n]+)["']?/m);
+    if (nested?.[1]?.trim()) return nested[1].trim();
+  }
+  const top = block.match(/^version\s*:\s*["']?([^"'\r\n]+)["']?/m);
+  return top?.[1]?.trim() || null;
+}
+
+function readSkillCorpus(skillFileReal) {
+  let text = "";
+  try { text += fs.readFileSync(skillFileReal, "utf8") + "\n"; } catch { return ""; }
+  const refDir = path.join(path.dirname(skillFileReal), "references");
+  if (safeStat(refDir)?.isDirectory()) {
+    try {
+      for (const entry of fs.readdirSync(refDir, { withFileTypes: true })) {
+        if (entry.isFile() && entry.name.endsWith(".md")) {
+          text += fs.readFileSync(path.join(refDir, entry.name), "utf8") + "\n";
+        }
+      }
+    } catch { /* ignore unreadable reference dir */ }
+  }
+  return text;
+}
+
+export function findUndocumentedSubcommands(manifest, skillCorpus) {
+  const subcommands = Array.isArray(manifest?.cli?.subcommands) ? manifest.cli.subcommands : [];
+  const undocumented = [];
+  for (const sub of subcommands) {
+    const name = typeof sub?.name === "string" ? sub.name.trim() : "";
+    if (!name || sub?.hidden === true) continue;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const re = new RegExp(`(?:^|[^a-zA-Z0-9_-])${escaped}(?=$|[^a-zA-Z0-9_-])`);
+    if (!re.test(skillCorpus)) undocumented.push(name);
+  }
+  return undocumented;
+}
+
 function checkSkills(checkoutReal, manifest, manifestError) {
   const issues = [];
   if (manifestError) {
@@ -365,6 +408,8 @@ function checkSkills(checkoutReal, manifest, manifestError) {
       hasSkillsArray: false,
       skillFiles: [],
       missingSkillFiles: [],
+      undocumentedSubcommands: [],
+      versionMismatch: null,
       issues: [manifestError],
     };
   }
@@ -376,6 +421,8 @@ function checkSkills(checkoutReal, manifest, manifestError) {
 
   const skillFiles = [];
   const missingSkillFiles = [];
+  let skillCorpus = "";
+  let versionMismatch = null;
   if (hasSkillsArray) {
     for (const entry of manifest.skills) {
       const rel = typeof entry?.path === "string" ? entry.path.trim() : "";
@@ -406,9 +453,24 @@ function checkSkills(checkoutReal, manifest, manifestError) {
           issues.push(`declared skill file is empty: ${rel}`);
         } else {
           skillFiles.push(rel);
+          skillCorpus += readSkillCorpus(found) + "\n";
+          if (entry?.id === manifest?.id && manifest?.version) {
+            const skillVersion = extractFrontmatterVersion(content);
+            if (skillVersion && String(skillVersion) !== String(manifest.version)) {
+              versionMismatch = { skill: skillVersion, manifest: String(manifest.version), path: rel };
+              issues.push(`primary skill ${rel} version ${skillVersion} does not match plugin.json version ${manifest.version}`);
+            }
+          }
         }
       }
     }
+  }
+
+  const undocumentedSubcommands = skillFiles.length > 0
+    ? findUndocumentedSubcommands(manifest, skillCorpus)
+    : [];
+  if (undocumentedSubcommands.length > 0) {
+    issues.push(`declared CLI subcommand(s) not documented in plugin skill: ${undocumentedSubcommands.join(", ")}`);
   }
 
   return {
@@ -417,6 +479,8 @@ function checkSkills(checkoutReal, manifest, manifestError) {
     hasSkillsArray,
     skillFiles,
     missingSkillFiles,
+    undocumentedSubcommands,
+    versionMismatch,
     issues,
   };
 }
@@ -501,13 +565,20 @@ function checkReleaseEvidence(checkoutReal, probe, id, gateIds) {
 
 function checkProjectDocs(checkoutReal) {
   const issues = [];
-  const docsProjectsDir = path.join(checkoutReal, "docs", "projects");
-  const docsProjectsStat = safeStat(docsProjectsDir);
-  const docsProjectsReal = docsProjectsStat?.isDirectory() ? safeRealpath(docsProjectsDir) : null;
-  const hasDocsProjectsDir = Boolean(docsProjectsReal && inside(checkoutReal, docsProjectsReal));
+  const candidateRoots = [
+    path.join(checkoutReal, "docs", "projects"),
+    path.join(checkoutReal, ".agent", "skills", "total-recall", "project-docs"),
+  ];
+  const validRoots = [];
+  for (const candidate of candidateRoots) {
+    const stat = safeStat(candidate);
+    const real = stat?.isDirectory() ? safeRealpath(candidate) : null;
+    if (real && inside(checkoutReal, real)) validRoots.push(real);
+  }
+  const hasDocsProjectsDir = validRoots.length > 0;
 
   if (!hasDocsProjectsDir) {
-    issues.push("missing docs/projects/ directory (plugin repo must maintain its own Project Manager 5-doc set)");
+    issues.push("missing docs/projects/ or .agent/skills/total-recall/project-docs/ directory (plugin repo must maintain its own Project Manager 5-doc set)");
     return {
       ok: false,
       hasDocsProjectsDir: false,
@@ -518,70 +589,72 @@ function checkProjectDocs(checkoutReal) {
   }
 
   const projects = [];
-  const stateEntries = fs.readdirSync(docsProjectsReal, { withFileTypes: true })
-    .filter((entry) => !entry.name.startsWith("."))
-    .sort((a, b) => a.name.localeCompare(b.name));
-
-  for (const stateEntry of stateEntries) {
-    const stateDir = path.join(docsProjectsReal, stateEntry.name);
-    const stateReal = safeStat(stateDir)?.isDirectory() ? safeRealpath(stateDir) : null;
-    if (!stateReal || !inside(checkoutReal, stateReal)) continue;
-
-    const projectEntries = fs.readdirSync(stateReal, { withFileTypes: true })
+  for (const docsProjectsReal of validRoots) {
+    const stateEntries = fs.readdirSync(docsProjectsReal, { withFileTypes: true })
       .filter((entry) => !entry.name.startsWith("."))
       .sort((a, b) => a.name.localeCompare(b.name));
 
-    for (const projectEntry of projectEntries) {
-      const projectDir = path.join(stateReal, projectEntry.name);
-      const projectReal = safeStat(projectDir)?.isDirectory() ? safeRealpath(projectDir) : null;
-      if (!projectReal || !inside(checkoutReal, projectReal)) continue;
+    for (const stateEntry of stateEntries) {
+      const stateDir = path.join(docsProjectsReal, stateEntry.name);
+      const stateReal = safeStat(stateDir)?.isDirectory() ? safeRealpath(stateDir) : null;
+      if (!stateReal || !inside(checkoutReal, stateReal)) continue;
 
-      const projectName = projectEntry.name;
-      const missingDocs = [];
-      let hasActionLog = false;
-      // Match Project Manager's suite resolution (portfolio.mjs/readSuite).
-      const normalizedName = projectName.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-      const files = new Map(fs.readdirSync(projectReal, { withFileTypes: true })
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .filter(entry => entry.isFile()).map(entry => [entry.name.toUpperCase(), entry.name]));
+      const projectEntries = fs.readdirSync(stateReal, { withFileTypes: true })
+        .filter((entry) => !entry.name.startsWith("."))
+        .sort((a, b) => a.name.localeCompare(b.name));
 
-      for (const suffix of REQUIRED_PROJECT_DOC_SUFFIXES) {
-        const kind = suffix.toUpperCase();
-        const preferred = `${projectName}_${suffix}`;
-        const docName = files.get(preferred.toUpperCase())
-          ?? files.get(`${normalizedName}_${kind}`)
-          ?? files.get(kind)
-          ?? (kind === "PROJECT_TRACKER.MD" ? (files.get("TRACKER.MD") ?? files.get(`${normalizedName}_TRACKER.MD`)) : undefined)
-          ?? (kind === "DEVELOPMENT_PLAN.MD" ? (files.get(`${normalizedName}_DEV_PLAN.MD`) ?? files.get("DEV_PLAN.MD")) : undefined);
-        if (!docName) {
-          missingDocs.push(preferred);
-          continue;
+      for (const projectEntry of projectEntries) {
+        const projectDir = path.join(stateReal, projectEntry.name);
+        const projectReal = safeStat(projectDir)?.isDirectory() ? safeRealpath(projectDir) : null;
+        if (!projectReal || !inside(checkoutReal, projectReal)) continue;
+
+        const projectName = projectEntry.name;
+        const missingDocs = [];
+        let hasActionLog = false;
+        // Match Project Manager's suite resolution (portfolio.mjs/readSuite).
+        const normalizedName = projectName.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+        const files = new Map(fs.readdirSync(projectReal, { withFileTypes: true })
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .filter(entry => entry.isFile()).map(entry => [entry.name.toUpperCase(), entry.name]));
+
+        for (const suffix of REQUIRED_PROJECT_DOC_SUFFIXES) {
+          const kind = suffix.toUpperCase();
+          const preferred = `${projectName}_${suffix}`;
+          const docName = files.get(preferred.toUpperCase())
+            ?? files.get(`${normalizedName}_${kind}`)
+            ?? files.get(kind)
+            ?? (kind === "PROJECT_TRACKER.MD" ? (files.get("TRACKER.MD") ?? files.get(`${normalizedName}_TRACKER.MD`)) : undefined)
+            ?? (kind === "DEVELOPMENT_PLAN.MD" ? (files.get(`${normalizedName}_DEV_PLAN.MD`) ?? files.get("DEV_PLAN.MD")) : undefined);
+          if (!docName) {
+            missingDocs.push(preferred);
+            continue;
+          }
+          const docPath = path.join(projectReal, docName);
+          const { found } = resolveConfinedFile(checkoutReal, docPath);
+          if (!found) {
+            missingDocs.push(docName);
+            continue;
+          }
+          const content = fs.readFileSync(found, "utf8").trim();
+          if (!content) {
+            missingDocs.push(docName);
+            continue;
+          }
+          if (suffix === "PROJECT_TRACKER.md") {
+            hasActionLog = /^#{1,6}\s+Action\s+Log\b/im.test(content);
+          }
         }
-        const docPath = path.join(projectReal, docName);
-        const { found } = resolveConfinedFile(checkoutReal, docPath);
-        if (!found) {
-          missingDocs.push(docName);
-          continue;
-        }
-        const content = fs.readFileSync(found, "utf8").trim();
-        if (!content) {
-          missingDocs.push(docName);
-          continue;
-        }
-        if (suffix === "PROJECT_TRACKER.md") {
-          hasActionLog = /^#{1,6}\s+Action\s+Log\b/im.test(content);
-        }
+
+        const complete = missingDocs.length === 0 && hasActionLog;
+        projects.push({
+          state: stateEntry.name,
+          name: projectName,
+          path: path.relative(checkoutReal, projectReal),
+          complete,
+          missingDocs,
+          hasActionLog,
+        });
       }
-
-      const complete = missingDocs.length === 0 && hasActionLog;
-      projects.push({
-        state: stateEntry.name,
-        name: projectName,
-        path: path.relative(checkoutReal, projectReal),
-        complete,
-        missingDocs,
-        hasActionLog,
-      });
     }
   }
 
@@ -644,6 +717,29 @@ function checkHomeUi(checkoutReal, manifest, manifestError) {
   const uiHome = typeof manifest?.ui?.home === "string" && manifest.ui.home.trim()
     ? manifest.ui.home.trim()
     : null;
+  const isWorkflowHome = Boolean(
+    manifest?.archetype === "workflow-home" ||
+    (manifest?.workflowHome && typeof manifest.workflowHome === "object" && !Array.isArray(manifest.workflowHome))
+  );
+  if (isWorkflowHome && (!uiHome || uiHome === "default-surface")) {
+    const wfList = Array.isArray(manifest?.workflowHome?.workflows) ? manifest.workflowHome.workflows : [];
+    if (wfList.length === 0) {
+      issues.push("workflow-home manifest must declare a non-empty workflowHome.workflows array");
+    }
+    return {
+      ok: issues.length === 0,
+      isBrick: false,
+      isWorkflowHome: true,
+      declaresUiHome: true,
+      uiHome: "default-surface",
+      hasHomeJs: false,
+      homeModule: null,
+      hasHomeModule: true,
+      hasDesignMd,
+      issues,
+    };
+  }
+
   const declaresUiHome = Boolean(uiHome);
   if (!declaresUiHome) {
     issues.push("plugin.json must declare ui.home for non-brick plugins");
@@ -761,6 +857,313 @@ function checkGitStatus(checkoutReal, gitRunner, gitRoot) {
   };
 }
 
+function walkOwnedFiles(dir, out = [], base = dir) {
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith(".") || ["node_modules", "bricks", "dist", "reports"].includes(entry.name)) {
+      continue;
+    }
+    const abs = path.join(dir, entry.name);
+    if (entry.isSymbolicLink()) continue;
+    if (entry.isDirectory()) walkOwnedFiles(abs, out, base);
+    else if (entry.isFile()) out.push(path.relative(base, abs));
+  }
+  return out;
+}
+
+function parseYamlList(rawVal) {
+  const trimmed = rawVal.trim();
+  if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+    return trimmed
+      .slice(1, -1)
+      .split(",")
+      .map((item) => item.trim().replace(/^['"]|['"]$/g, ""))
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function parseChunkFrontmatter(markdown) {
+  const match = typeof markdown === "string" ? markdown.match(/^---\r?\n([\s\S]*?)\r?\n---/) : null;
+  if (!match) return null;
+  const lines = match[1].split(/\r?\n/);
+  const data = { surfaces: [], operations: [] };
+  let activeList = null;
+
+  for (const line of lines) {
+    const listItem = line.match(/^\s*-\s+(.+?)\s*$/);
+    if (listItem && activeList) {
+      const val = listItem[1].replace(/^['"]|['"]$/g, "").trim();
+      if (val) data[activeList].push(val);
+      continue;
+    }
+    activeList = null;
+    const kv = line.match(/^([A-Za-z0-9_-]+)\s*:\s*(.*)$/);
+    if (!kv) continue;
+    const [, key, rawVal] = kv;
+    const val = rawVal.trim();
+    if (key === "surfaces" || key === "operations") {
+      if (!val) {
+        activeList = key;
+      } else {
+        data[key] = parseYamlList(val);
+      }
+    } else {
+      data[key] = val.replace(/^['"]|['"]$/g, "");
+    }
+  }
+  return data;
+}
+
+export function checkConformance(checkoutReal, manifest, manifestError) {
+  if (manifestError || !manifest || typeof manifest !== "object") {
+    return {
+      ok: false,
+      issues: [manifestError || "plugin.json is missing or invalid"],
+    };
+  }
+
+  const issues = [];
+  const ownedFiles = walkOwnedFiles(checkoutReal);
+  const pkgPath = path.join(checkoutReal, "package.json");
+  let pkg = null;
+  if (safeStat(pkgPath)?.isFile()) {
+    try { pkg = readJson(pkgPath); } catch { /* handled by checkPackage */ }
+  }
+
+  // 1. Reject retired legacy card fields/assets.
+  const obsoleteFields = ["card", "card_face", "card_layout"].filter((field) => Object.hasOwn(manifest, field));
+  const elements = Array.isArray(manifest.ui?.elements) ? manifest.ui.elements : [];
+  if (elements.some((el) => ["card", "card-face"].includes(el?.kind))) {
+    obsoleteFields.push("ui.elements[card]");
+  }
+  for (const rel of ownedFiles) {
+    if (/^ui\/(card|card-face)\.(?:m?js|css)$/.test(rel.replace(/\\/g, "/"))) {
+      obsoleteFields.push(rel);
+    }
+  }
+  if (obsoleteFields.length > 0) {
+    issues.push(`retired legacy card declarations or assets present: ${obsoleteFields.join(", ")}`);
+  }
+
+  // 2. CLI subcommand effects, stdin-only secrets, and status read binding.
+  const subcommands = Array.isArray(manifest.cli?.subcommands) ? manifest.cli.subcommands : [];
+  const validEffects = new Set(["read", "write", "destructive", "send"]);
+  for (const sub of subcommands) {
+    if (!validEffects.has(sub?.effect)) {
+      issues.push(`cli subcommand "${sub?.name || "(unnamed)"}" must declare a valid effect (read, write, destructive, send)`);
+    }
+    for (const arg of Array.isArray(sub?.args) ? sub.args : []) {
+      if (arg?.secret === true && arg.flag !== undefined) {
+        issues.push(`cli secret argument "${sub?.name}.${arg?.name}" must travel over stdin without a flag`);
+      }
+    }
+  }
+  if (manifest.status?.command) {
+    const bound = subcommands.find((s) => s?.name === manifest.status.command);
+    if (!bound) {
+      issues.push(`status.command "${manifest.status.command}" is not a declared cli subcommand`);
+    } else if (bound.effect && bound.effect !== "read") {
+      issues.push(`status.command "${manifest.status.command}" must have effect "read"`);
+    }
+  }
+
+  // 3. Home UI anti-fabrication, anti-reassurance, and credential input safety.
+  const isBrick = Boolean(
+    manifest.brick === true ||
+    manifest.kind === "brick" ||
+    manifest.type === "brick" ||
+    manifest.ui === false
+  );
+  if (!isBrick && typeof manifest.ui?.home === "string") {
+    const homeEl = elements.find((el) => el?.id === manifest.ui.home);
+    if (typeof homeEl?.module === "string" && homeEl.module.trim()) {
+      const modCheck = resolveConfinedFile(checkoutReal, path.resolve(checkoutReal, homeEl.module.trim()));
+      if (modCheck.found) {
+        const homeSource = fs.readFileSync(modCheck.found, "utf8");
+        if (/(?<!\.)\b(?:hostname|loadAvg|usedPercent|uptimeSeconds)\s*:\s*(?:["'][^"']+["']|\[\s*\d|\d)/.test(homeSource)) {
+          issues.push("Home module initializes live telemetry fields with seeded literal values");
+        }
+        if (/(?:\|\||\?\?)\s*['"](?:Up to date|Synced|Repository Active|ONLINE|Healthy|Connected|All good|OK)['"]/.test(homeSource)) {
+          issues.push("Home module uses reassuring success defaults for unverified readings");
+        }
+        const hasAuth = manifest.auth?.plugin === "auth" && manifest.auth.session_verification === true;
+        const credentialPanel = Array.isArray(homeEl.events) && homeEl.events.includes("save-token") &&
+          Boolean(homeEl.props?.view) && Array.isArray(manifest.secrets) && manifest.secrets.length === 1;
+        const ownsCredentialStore = manifest.id === "auth" && hasAuth &&
+          Array.isArray(homeEl.events) && homeEl.events.includes("auth-inventory") && homeEl.events.includes("auth-credential-mutate");
+        if (!credentialPanel && !ownsCredentialStore && /type\s*=\s*["']password["']|input\.type\s*=\s*["']password["']/.test(homeSource)) {
+          issues.push("Home module renders a raw password input instead of routing credentials through Auth");
+        }
+      }
+    }
+  }
+
+  // 4. SSSS page-block operation coverage whenever ui/chunks/ is present.
+  const chunksDir = path.join(checkoutReal, "ui", "chunks");
+  const chunkFiles = ownedFiles.filter((rel) => /^ui\/chunks\/[^/]+\.md$/.test(rel.replace(/\\/g, "/")));
+  if (!isBrick && (safeStat(chunksDir)?.isDirectory() || chunkFiles.length > 0)) {
+    const coveredOps = new Set();
+    let pageBlockCount = 0;
+    for (const rel of chunkFiles) {
+      const full = resolveConfinedFile(checkoutReal, path.join(checkoutReal, rel));
+      if (!full.found) continue;
+      const fm = parseChunkFrontmatter(fs.readFileSync(full.found, "utf8"));
+      if (!fm || fm.type !== "ui-chunk:chunk") {
+        issues.push(`SSSS UI chunk ${rel} is missing type: ui-chunk:chunk frontmatter`);
+        continue;
+      }
+      if (fm.plugin !== manifest.id) {
+        issues.push(`SSSS UI chunk ${rel} declares plugin "${fm.plugin}" instead of "${manifest.id}"`);
+        continue;
+      }
+      if (fm.surfaces.includes("page")) {
+        pageBlockCount++;
+        for (const op of fm.operations) coveredOps.add(op);
+      }
+    }
+    if (pageBlockCount === 0) {
+      issues.push("ui/chunks/ contains no validated page-surface SSSS blocks");
+    } else if (subcommands.length > 0) {
+      const uncovered = subcommands.map((s) => s?.name).filter((name) => name && !coveredOps.has(name));
+      if (uncovered.length > 0) {
+        issues.push(`ui/chunks/ page blocks omit declared cli operations: ${uncovered.join(", ")}`);
+      }
+    }
+  }
+
+  // 5. Secret isolation (no ambient process.env.<KEY>; resolve via Auth).
+  const secrets = Array.isArray(manifest.secrets) ? manifest.secrets : [];
+  if (secrets.length > 0) {
+    const runtimeJsFiles = ownedFiles.filter((rel) => {
+      const norm = rel.replace(/\\/g, "/");
+      return /\.(?:m?js)$/.test(norm) && !norm.startsWith("test/") && !norm.startsWith("docs/");
+    });
+    for (const secret of secrets) {
+      const key = typeof secret?.key === "string" ? secret.key.trim() : "";
+      if (!key) continue;
+      const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const envRe = new RegExp(`process\\.env(?:\\.${escaped}|\\[\\s*["']${escaped}["']\\s*\\])`);
+      for (const rel of runtimeJsFiles) {
+        const full = resolveConfinedFile(checkoutReal, path.join(checkoutReal, rel));
+        if (full.found && envRe.test(fs.readFileSync(full.found, "utf8"))) {
+          issues.push(`declared secret "${key}" is read from ambient process.env in ${rel}`);
+          break;
+        }
+      }
+    }
+    if (manifest.id !== "auth") {
+      const usesAuth = runtimeJsFiles.some((rel) => {
+        const full = resolveConfinedFile(checkoutReal, path.join(checkoutReal, rel));
+        return Boolean(full.found && /auth['"],\s*['"]secret|auth\s+secret|loadPluginModule\(\s*['"]auth['"]/.test(fs.readFileSync(full.found, "utf8")));
+      });
+      if (!usesAuth) {
+        issues.push("plugin declares secrets[] without resolving credentials through Auth");
+      }
+    }
+  }
+
+  // 6. Declared ecosystem reuse contract.
+  if (manifest.reuse !== undefined) {
+    const cmds = manifest.reuse?.commands;
+    const owned = manifest.reuse?.owned;
+    const validCmds = Array.isArray(cmds) && cmds.every(
+      (c) => typeof c === "string" && /^(?:present|prsnt|total-recall)\s+\S/.test(c),
+    );
+    if (typeof owned !== "string" || !owned.trim() || !validCmds) {
+      issues.push("manifest.reuse must declare non-empty owned string and commands[] starting with 'present ' or 'total-recall '");
+    } else if (
+      manifest.id !== "auth" &&
+      secrets.length > 0 &&
+      !cmds.some((c) => /^(?:present|prsnt|total-recall)\s+auth\s+secret\b/.test(c))
+    ) {
+      issues.push("plugin declaring secrets[] with manifest.reuse must include 'present auth secret' in reuse.commands");
+    }
+  }
+
+  // 7. Standalone host-free capability/ brick contract when present.
+  const capDir = path.join(checkoutReal, "capability");
+  if (safeStat(capDir)?.isDirectory() || manifest.capability !== undefined) {
+    const entryRel = typeof manifest.capability?.entry === "string" && manifest.capability.entry.trim()
+      ? manifest.capability.entry.trim()
+      : "capability/index.mjs";
+    const entryCheck = resolveConfinedFile(checkoutReal, path.resolve(checkoutReal, entryRel));
+    if (entryCheck.escaped || !entryCheck.found) {
+      issues.push(`declared capability entry not found inside checkout: ${entryRel}`);
+    } else {
+      const capSrc = fs.readFileSync(entryCheck.found, "utf8");
+      if (/total-recall|TOTAL_RECALL_BIN|auth\s+secret/.test(capSrc)) {
+        issues.push(`standalone capability ${entryRel} references Total Recall host or Auth CLI`);
+      }
+      if (/example\.com|example\.org|localhost:\d+/.test(capSrc)) {
+        issues.push(`standalone capability ${entryRel} contains placeholder domains or localhost ports`);
+      }
+      if (/process\.argv|process\.exitCode/.test(capSrc)) {
+        issues.push(`standalone capability ${entryRel} accesses process.argv or process.exitCode`);
+      }
+      if (!/export\s+(?:async\s+)?(?:function|const|class)\b|export\s*\{/.test(capSrc)) {
+        issues.push(`standalone capability ${entryRel} exports no callable symbol`);
+      }
+    }
+    if (safeStat(path.join(capDir, "ui"))?.isDirectory()) {
+      issues.push("capability/ui must not exist inside a standalone capability brick");
+    }
+  }
+
+  // 8. Static closed/commercial vs open tier-license coherence.
+  const isPaid = Boolean(manifest.monetization?.model && manifest.monetization.model !== "free");
+  const isClosed = manifest.distribution?.license === "closed" || isPaid;
+  if (isClosed) {
+    if (manifest.license !== "UNLICENSED") {
+      issues.push(`closed or monetized plugin must set manifest.license="UNLICENSED" (found ${JSON.stringify(manifest.license)})`);
+    }
+    if (pkg && pkg.private !== true) {
+      issues.push("closed or monetized plugin must set package.json \"private\": true");
+    }
+  }
+  if (manifest.license === "UNLICENSED" && (manifest.distribution?.license === "open" || manifest.distribution?.tier === "core")) {
+    issues.push("UNLICENSED plugin cannot declare distribution.license=\"open\" or distribution.tier=\"core\"");
+  }
+
+  // 9. Present Home clean-substrate isolation (zero cross-plugin telemetry pushes onto Present Home).
+  if (manifest.id !== "present-home" && manifest.id !== "vibebrain-remote") {
+    const reuseCmds = Array.isArray(manifest.reuse?.commands) ? manifest.reuse.commands : [];
+    if (reuseCmds.some((c) => typeof c === "string" && /\b(?:present-home|vibebrain-remote)\s+canvas\b/i.test(c))) {
+      issues.push("Present Home clean-substrate violation: manifest.reuse.commands must not invoke the Present Home canvas operation; keep plugin telemetry inside this plugin's own Home");
+    }
+    const substratePatterns = [
+      /\b(?:present-home|vibebrain-remote)\s+canvas\b/i,
+      /["'](?:present-home|vibebrain-remote)["']\s*,\s*["']canvas["']/i,
+      /\/api\/(?:present-home|vibebrain-remote)\/canvas\b/i,
+      /["'`][^"'`\n]*present-canvas\.json\b/i,
+      /\.promoteToHome\s*\(/,
+      /\bpromoteToHome\s*\?\.\s*\(/,
+    ];
+    const runtimeFiles = ownedFiles.filter((rel) => {
+      const norm = rel.replace(/\\/g, "/");
+      return /\.(?:m?js)$/.test(norm) && !norm.startsWith("test/") && !norm.startsWith("docs/");
+    });
+    for (const rel of runtimeFiles) {
+      const full = resolveConfinedFile(checkoutReal, path.join(checkoutReal, rel));
+      if (!full.found) continue;
+      const src = fs.readFileSync(full.found, "utf8");
+      if (substratePatterns.some((pat) => pat.test(src))) {
+        issues.push(`Present Home clean-substrate violation in ${rel}: non-present-home plugins must keep telemetry in their own Plugin Home and never push to Present Home canvas or promoteToHome`);
+      }
+    }
+  }
+
+  return {
+    ok: issues.length === 0,
+    issues,
+  };
+}
+
 export function auditLifecycleCheckout({
   pathArg,
   pluginId,
@@ -811,6 +1214,7 @@ export function auditLifecycleCheckout({
     qualityGates: checkQualityGates(checkout, probe),
     projectDocs: checkProjectDocs(checkout),
     homeUi: checkHomeUi(checkout, manifest, manifestError),
+    conformance: checkConformance(checkout, manifest, manifestError),
     gitRemote: checkGitRemote(checkout, gitRunner, gitRoot),
     gitStatus: checkGitStatus(checkout, gitRunner, gitRoot),
   };
@@ -832,7 +1236,68 @@ export function auditLifecycleCheckout({
   };
 }
 
+export function auditAllPluginLifecycles({
+  pluginsDir = path.join(os.homedir(), ".agent", "skills", "total-recall", "plugins"),
+  registeredBrains,
+  expectedVersions,
+  gitRunner = defaultGitRunner,
+  probe = defaultTotalRecallJson,
+} = {}) {
+  const brains = registeredBrains !== undefined
+    ? registeredBrains
+    : defaultTotalRecallJson(["brain", "list", "--json"]);
+  const expected = expectedVersions ?? resolveExpectedVersions();
+
+  const results = [];
+  const checkSummary = {};
+  if (safeStat(pluginsDir)?.isDirectory()) {
+    const entries = fs.readdirSync(pluginsDir).filter((name) => !name.startsWith(".")).sort();
+    for (const name of entries) {
+      const candidate = path.join(pluginsDir, name);
+      const real = safeRealpath(candidate);
+      if (!real || !safeStat(real)?.isDirectory()) continue;
+      if (!safeStat(path.join(real, "plugin.json"))?.isFile()) continue;
+      const report = auditLifecycleCheckout({
+        pathArg: real,
+        registeredBrains: brains,
+        expectedVersions: expected,
+        gitRunner,
+        probe,
+      });
+      results.push(report);
+      for (const [checkName, checkResult] of Object.entries(report.checks)) {
+        if (!checkSummary[checkName]) checkSummary[checkName] = { pass: 0, fail: 0 };
+        if (checkResult.ok) checkSummary[checkName].pass += 1;
+        else checkSummary[checkName].fail += 1;
+      }
+    }
+  }
+
+  const compliant = results.filter((r) => r.ok).length;
+  const failedCount = results.length - compliant;
+  return {
+    ok: failedCount === 0,
+    total: results.length,
+    compliant,
+    failedCount,
+    checkSummary,
+    results,
+  };
+}
+
 export function formatLifecycleReport(report) {
+  if (Array.isArray(report?.results)) {
+    const lines = [
+      `Plugin lifecycle fleet audit: ${report.compliant}/${report.total} compliant (${report.failedCount} failed)`,
+    ];
+    for (const [checkName, counts] of Object.entries(report.checkSummary || {})) {
+      lines.push(`  ${checkName}: ${counts.pass}/${report.total} pass (${counts.fail} fail)`);
+    }
+    for (const item of report.results.filter((r) => !r.ok)) {
+      lines.push(`  [FAIL] ${item.pluginId}: ${item.failedChecks.join(", ")}`);
+    }
+    return lines;
+  }
   const lines = [
     `Plugin lifecycle audit (${report.pluginId}): ${report.ok ? "PASS" : "FAIL"} — ${report.checkout}`,
   ];

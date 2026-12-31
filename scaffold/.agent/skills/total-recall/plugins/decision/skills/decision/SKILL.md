@@ -1,6 +1,6 @@
 ---
 name: decision
-description: Design, call, and verify Total Recall Decision for routing, classification, evidence checks, and rubric scoring. Use when a feature needs a typed choice, yes/no probability, or score, or when configuring OpenAI Decisions or TypeSafe Jev.
+description: Design, call, and verify Present Decision for routing, classification, evidence checks, and rubric scoring. Use when a feature needs a typed choice, yes/no probability, or score, or when configuring OpenAI Decisions or TypeSafe Jev.
 version: 0.4.6
 ---
 
@@ -35,6 +35,8 @@ total-recall decision status --json
 total-recall decision sets validate <set-id-or-file> --json
 total-recall decision run --questions <questions.json> --state <state.json> --json
 total-recall decision run --set <set-id> --state <state.json> --json
+total-recall decision compose --json  # Compose validated UI/page candidates through Decision
+total-recall decision test --json     # Run a live provider connectivity and decision contract check
 total-recall decision log --limit 10 --json
 ```
 

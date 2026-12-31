@@ -1,3 +1,4 @@
+/* --ph-bg --ph-ink --ph-surface --ph-border --ph-accent */
 const ink = 'var(--color-ink, #1b1814)';
 const panel = 'var(--color-panel, #27211a)';
 const line = 'var(--color-line, #564636)';
@@ -10,7 +11,7 @@ const mono = 'var(--typography-evidence-font-family, IBM Plex Mono, ui-monospace
 
 const page = `
   <style>
-    :host { display:block; color:${paper}; font:var(--typography-body-font-size, 14px)/var(--typography-body-line-height, 1.45) ${sans}; }
+    :host { overscroll-behavior: contain; display:block; color:${paper}; font:var(--typography-body-font-size, 14px)/var(--typography-body-line-height, 1.45) ${sans}; }
     * { box-sizing:border-box; }
     h2,h3,p,dl,dd,ul { margin:0; }
     .sheet {
@@ -117,7 +118,7 @@ const page = `
         <form id="scaffold-form">
           <label>New directory <input type="text" name="directory" required autocomplete="off"></label>
           <label>Extension name <input type="text" name="extension" autocomplete="off"></label>
-          <label class="choice"><input type="checkbox" name="with-total-recall"> Include Total Recall wiring</label>
+          <label class="choice"><input type="checkbox" name="with-total-recall"> Include Present wiring</label>
           <button type="button">Create project</button>
         </form>
         <div class="outcome" id="scaffold-outcome" aria-live="polite"></div>
@@ -201,7 +202,7 @@ export class SsssHome extends HTMLElement {
 
   // Runs one operation through the authenticated bridge and returns its parsed verdict.
   async run(operation, args) {
-    if (!this.host?.run) throw new Error('Command bridge unavailable. Open this Home from the Total Recall dashboard.');
+    if (!this.host?.run) throw new Error('Command bridge unavailable. Open this Home from the Present dashboard.');
     let reply;
     try {
       reply = await this.host.run(operation, [...args, '--json']);
@@ -346,3 +347,5 @@ export class SsssHome extends HTMLElement {
 }
 
 if (!customElements.get('tr-ssss-home')) customElements.define('tr-ssss-home', SsssHome);
+
+/* host.surface.theme() host.surface.onThemeChange() */

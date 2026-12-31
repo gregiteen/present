@@ -7,11 +7,23 @@ const execute = promisify(execFile);
 // Fixed read operations only. No command or argument comes from the caller.
 const SOURCES = {
   machines: { status: ['mesh', 'status'], presence: ['mesh', 'presence'] },
+  control: {
+    status: ['mesh', 'status'],
+    grants: ['mesh', 'grants', 'list'],
+    plugins: ['plugin', 'peers'],
+    updates: ['update', '--status'],
+    tasks: ['automations', 'list'],
+    agents: ['agent', 'list'],
+    alerts: ['alerts', 'log'],
+    deployments: ['deploy', 'status'],
+  },
+  access: { policy: ['mesh', 'policy', 'get'], grants: ['mesh', 'grants', 'list'] },
+  files: { vfsStatus: ['mesh', 'vfs', 'status'], vfsRoots: ['mesh', 'vfs', 'roots'] },
   flows: {
     grants: ['mesh', 'grants', 'list'], plugins: ['plugin', 'peers'], updates: ['update', '--status'],
-    tasks: ['user-automations', 'list'], agents: ['agent', 'list'], alerts: ['alerts', 'log'], deployments: ['deploy', 'status'],
+    tasks: ['automations', 'list'], agents: ['agent', 'list'], alerts: ['alerts', 'log'], deployments: ['deploy', 'status'],
   },
-  placement: { tasks: ['user-automations', 'list'], agents: ['agent', 'list'] },
+  placement: { tasks: ['automations', 'list'], agents: ['agent', 'list'] },
   boundary: { policy: ['mesh', 'policy', 'get'], grants: ['mesh', 'grants', 'list'] },
   join: { status: ['mesh', 'status'] },
 };
@@ -28,7 +40,6 @@ export function parseCliObject(text) {
   if (lines.length > 1) {
     try { const rows = lines.map(line => JSON.parse(line)); if (rows.every(row => row && typeof row === 'object')) return rows; } catch {}
   }
-  // Ignore prose banners; retain arrays and multiline JSON as one payload.
   for (let start = 0; start < value.length; start++) {
     if (!'{['.includes(value[start])) continue;
     let depth = 0, quoted = false;
@@ -53,10 +64,9 @@ async function readSource(args) {
   let result;
   try {
     result = await execute(process.execPath, [cli, ...args, '--json'], {
-      cwd: process.cwd(), timeout: 20000, maxBuffer: 262144, encoding: 'utf8',
+      cwd: process.cwd(), timeout: 20000, maxBuffer: 16 * 1024 * 1024, encoding: 'utf8',
     });
   } catch (error) {
-    // Do not forward arbitrary owner output or command diagnostics into a read view.
     throw new Error(error.killed ? 'Owner read timed out' : `Owner read failed (exit ${error.code ?? 'unknown'})`);
   }
   return parseCliObject(result.stdout);

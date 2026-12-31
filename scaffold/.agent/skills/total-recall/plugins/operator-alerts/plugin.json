@@ -2,7 +2,7 @@
   "$schema": "https://github.com/gregiteen/total-recall/blob/main/metadata.plugin.schema.json",
   "id": "operator-alerts",
   "name": "Operator Alerts",
-  "version": "1.1.23",
+  "version": "1.1.21",
   "description": "Operator alert dispatcher across desktop notifications, SMS, and webhook endpoints with quiet hours.",
   "author": "Present",
   "license": "MIT",
@@ -220,6 +220,27 @@
             "type": "string",
             "label": "Opaque incident ID",
             "required": true
+          }
+        ]
+      },
+      {
+        "name": "review-all",
+        "description": "Mark all matching unreviewed incidents reviewed",
+        "timeout_ms": 120000,
+        "effect": "write",
+        "output": "json",
+        "args": [
+          {
+            "name": "before",
+            "flag": "--before",
+            "type": "string",
+            "label": "Only review incidents created at or before this ISO timestamp"
+          },
+          {
+            "name": "source",
+            "flag": "--source",
+            "type": "string",
+            "label": "Only review incidents from this source"
           }
         ]
       },

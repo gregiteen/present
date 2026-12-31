@@ -6,11 +6,28 @@ Project Manager is the sanctioned front door for project work. A caller hands it
 job → project manager → orchestrator → tracked until deployed + docs updated
 ```
 
+## Token-lean daily workflow (direct & agent execution)
+
+Inside a registered repository checkout, single-project commands automatically resolve the current repository from `process.cwd()`:
+
+```sh
+total-recall project-manager context                         # ~1k-token 5-doc task slice, deps, verify target & peer claims
+total-recall project-manager ready --parallel                # Unblocked tasks & concurrent disjoint-path execution waves
+total-recall project-manager summary                         # One-line brief with digests, progress & budget status
+total-recall project-manager doc --kind PRD --sections       # List ## headings and token sizes
+total-recall project-manager doc --kind PRD --section "3.2 Auth" --read
+total-recall project-manager log --action "Shipped X" --tick FEAT-01 --run-verify
+total-recall project-manager doctor --fix                    # Audit & repair budgets, post-Action-Log tasks & cycles
+total-recall project-manager compact --apply                 # Archive finished sections & older logs to history/<KIND>.md
+```
+
 ## Run the portfolio
 
 ```sh
-total-recall project-manager status --json
-total-recall project-manager plan
+total-recall project-manager status --compact --json         # Active-only portfolio JSON (~90% fewer tokens)
+total-recall project-manager status --here                   # Current checkout status + Git telemetry
+total-recall project-manager recommendations --limit 5
+total-recall project-manager plan --compact
 total-recall project-manager run --execute
 total-recall project-manager run --repo <repo> --project <name> --objective "<what to achieve>" --execute
 ```
@@ -45,7 +62,7 @@ Deploy: authorized hold — awaiting the release window
 
 Without one of those, a submission that has passed the gate and landed stays `awaiting-deploy`. A hold is reported as `held-for-authorization`; it satisfies the deploy item without pretending the deployment happened.
 
-Select the coordinator that has the registered checkouts and runs the Total Recall daemon. Place the plugin task there with `total-recall automations place project-manager --node <recorded-hostname> --task reconcile`. Run `run --execute`, `reconcile`, and `stop` on that node. Without a campaign the scheduler only reconciles existing job receipts. To arm automatic dispatch, invoke `run --execute --background` on the coordinator. `stop` pauses automatic dispatch and leaves in-flight jobs under Metaharness control.
+Select the coordinator that has the registered checkouts and runs the Present daemon. Place the plugin task there with `total-recall automations place project-manager --node <recorded-hostname> --task reconcile`. Run `run --execute`, `reconcile`, and `stop` on that node. Without a campaign the scheduler only reconciles existing job receipts. To arm automatic dispatch, invoke `run --execute --background` on the coordinator. `stop` pauses automatic dispatch and leaves in-flight jobs under Metaharness control.
 
 Each new submission first claims the project in the coordinator's SSSS portfolio ledger. An active project holds its repository across registered aliases. A scoped run checks receipts for those repositories, including sibling projects that hold a repository. Quota recovery, review, and an unresolved launch receipt keep that claim even after `stop` or `--retry-blocked`. Use the original job ID with `total-recall meta-harness watch <job-id> --json` to follow its outcome. When a launch has no confirmed job ID, the ledger retains its correlation title for later reconciliation.
 
@@ -57,7 +74,7 @@ When Metaharness is disabled, Project Manager preserves existing claims and decl
 
 ## Sharing
 
-Offer it to your other Total Recall nodes over the mesh:
+Offer it to your other Present nodes over the mesh:
 
 ```bash
 npx total-recall plugin share project-manager
@@ -68,13 +85,13 @@ Peers install it with `npx total-recall plugin install peer:<this-node>/project-
 ## Features
 
 - **Identifier**: `project-manager`
-- **Version**: 0.2.3
+- **Version**: 0.4.0
 - **Use case**: project management
 - **CLI Command**: `npx total-recall project-manager`
 
 ## Using this from an agent
 
-Hand Project Manager the objective: `run --repo <repo> --project <name> --objective "<what to achieve>" --execute`. Do not call `meta-harness orchestrate` directly for project work, and do not pick a harness or a model. Use `plan` to read the pending work before an authorized submission. Check `status` for job IDs, the current tracker state, the open closure items, and the reason a submission has not closed. Project Manager resolves the project, submits one brief, records the orchestration job ID and tracks it to deployed-and-documented closure. Project Manager uses the shared Total Recall registry, Auth-backed host UI, and Metaharness job records.
+Hand Project Manager the objective: `run --repo <repo> --project <name> --objective "<what to achieve>" --execute`. Do not call `meta-harness orchestrate` directly for project work, and do not pick a harness or a model. Use `plan` to read the pending work before an authorized submission. Check `status` for job IDs, the current tracker state, the open closure items, and the reason a submission has not closed. Project Manager resolves the project, submits one brief, records the orchestration job ID and tracks it to deployed-and-documented closure. Project Manager uses the shared Present registry, Auth-backed host UI, and Metaharness job records.
 
 ## Authoring generative UI
 

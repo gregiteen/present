@@ -1,7 +1,7 @@
 ---
 name: embeddings
 description: "Local embedding model management: provider/model status, benchmark, index build and coverage"
-version: 0.2.9
+version: 0.2.10
 repo_scoped: false
 ---
 
@@ -11,7 +11,7 @@ Local embedding model management: provider/model status, benchmark, index build 
 
 ## When to Use
 
-Use the `embeddings` Total Recall plugin (`total-recall embeddings`) instead of ad-hoc scripts or raw commands whenever working on embeddings tasks.
+Use the `embeddings` Present plugin (`total-recall embeddings`) instead of ad-hoc scripts or raw commands whenever working on embeddings tasks.
 
 ## Commands
 

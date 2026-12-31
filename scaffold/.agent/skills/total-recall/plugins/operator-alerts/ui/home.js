@@ -40,17 +40,55 @@ export class OperatorAlertsHome extends HTMLElement {
   incidentHistory = { unreviewed: [null], archived: [null] };
   incidentPages = { unreviewed: null, archived: null };
   selectedIncident = null;
+  _host = null;
+  _unsubTheme = null;
+
+  _applyTheme(theme) {
+    this.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
+  }
+
+  get host() {
+    return this._host;
+  }
+
+  set host(value) {
+    this._host = value;
+    if (typeof this._unsubTheme === 'function') {
+      try { this._unsubTheme(); } catch {}
+      this._unsubTheme = null;
+    }
+    const initial = value?.surface?.theme?.();
+    if (initial) this._applyTheme(initial);
+    if (typeof value?.surface?.onThemeChange === 'function') {
+      this._unsubTheme = value.surface.onThemeChange(next => this._applyTheme(next));
+    }
+  }
 
   connectedCallback() {
     if (!this.shadowRoot) {
       this.attachShadow({ mode: 'open' }).innerHTML = `
         <style>
           :host {
+            --oa-bg: var(--ph-bg, var(--color-background, #ffffff));
+            --oa-surface: var(--ph-surface, var(--color-surface, #f7f3ef));
+            --oa-text: var(--ph-ink, var(--color-text, #1c1714));
+            --oa-muted: var(--ph-muted, var(--color-muted, #5c4b40));
+            --oa-border: var(--ph-border, var(--color-border, #d8c8bc));
+            --oa-primary: var(--ph-accent, var(--color-primary, #c25e00));
             display: block;
             container-type: inline-size;
-            background: var(--color-background, #1c1714);
-            color: var(--color-text, #fff5e8);
+            overscroll-behavior: contain;
+            background: var(--oa-bg);
+            color: var(--oa-text);
             font: var(--typography-body-font-size, 15px)/1.5 var(--typography-body-font-family, system-ui, sans-serif);
+          }
+          :host([data-theme="dark"]) {
+            --oa-bg: var(--ph-bg, var(--color-background, #1c1714));
+            --oa-surface: var(--ph-surface, var(--color-surface, #2a211c));
+            --oa-text: var(--ph-ink, var(--color-text, #fff5e8));
+            --oa-muted: var(--ph-muted, var(--color-muted, #dac0aa));
+            --oa-border: var(--ph-border, var(--color-border, #6d5546));
+            --oa-primary: var(--ph-accent, var(--color-primary, #ffb069));
           }
           *, *::before, *::after { box-sizing: border-box; }
           main { max-width: 78rem; margin-inline: auto; padding: clamp(12px, 3cqi, 36px); overflow-wrap: anywhere; }
@@ -222,6 +260,10 @@ export class OperatorAlertsHome extends HTMLElement {
       this.element('incident-previous').addEventListener('click', () => this.pageIncidents(-1));
       this.element('incident-next').addEventListener('click', () => this.pageIncidents(1));
     }
+    if (!this.hasAttribute('data-theme')) {
+      const dark = typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(prefers-color-scheme: dark)').matches;
+      this._applyTheme(this._host?.surface?.theme?.() || (dark ? 'dark' : 'light'));
+    }
     void this.initialize();
     this.timer = setInterval(() => {
       if (!this.ownerDocument.hidden && !this.shadowRoot.activeElement) void this.refresh(false, true);
@@ -229,6 +271,10 @@ export class OperatorAlertsHome extends HTMLElement {
   }
 
   disconnectedCallback() {
+    if (typeof this._unsubTheme === 'function') {
+      try { this._unsubTheme(); } catch {}
+      this._unsubTheme = null;
+    }
     clearInterval(this.timer);
   }
 
@@ -314,12 +360,26 @@ export class OperatorAlertsHome extends HTMLElement {
     if (state !== this.incidentState) return;
     const list = this.element('incidents');
     const focused = this.shadowRoot.activeElement?.dataset.incident;
-    const items = data.incidents.map(row => {
+    // Group repeated incidents with the same source and title so noisy conditions stay compact.
+    const groups = [];
+    const seen = new Map();
+    for (const row of data.incidents) {
+      const key = `${row.source || 'Operator alert'}::${String(row.title || '').trim().toLowerCase()}`;
+      const existing = seen.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        const entry = { row, count: 1 };
+        seen.set(key, entry);
+        groups.push(entry);
+      }
+    }
+    const items = groups.map(({ row, count }) => {
       const item = document.createElement('li');
       const button = document.createElement('button');
       button.type = 'button';
       button.dataset.incident = row.id;
-      button.textContent = row.title;
+      button.textContent = count > 1 ? `${row.title} (×${count})` : row.title;
       button.disabled = this.loading;
       button.addEventListener('click', () => this.openIncident(row.id));
       const meta = document.createElement('div');
@@ -328,6 +388,12 @@ export class OperatorAlertsHome extends HTMLElement {
       const source = document.createElement('span');
       source.textContent = row.source || 'Operator alert';
       meta.append(source);
+      if (count > 1) {
+        const badge = document.createElement('span');
+        badge.className = 'badge';
+        badge.textContent = `${count} repeats`;
+        meta.append(badge);
+      }
       item.append(button, meta);
       return item;
     });

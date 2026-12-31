@@ -2,12 +2,24 @@
   "$schema": "https://github.com/gregiteen/total-recall/blob/main/metadata.plugin.schema.json",
   "id": "plugin-manager",
   "name": "Plugin Manager",
-  "version": "0.1.6",
-  "description": "Autonomous plugin lifecycle manager: create, install, update, refresh, info, library, vendor, share, and audit Present plugins and their skills.",
+  "version": "0.1.7",
+  "author": "Present",
+  "homepage": "https://present.gregiteen.xyz",
+  "description": "Autonomous plugin lifecycle manager: create, install, update, refresh, info, library, vendor, share, and audit Present plugins, visibility tiers, and skills.",
   "license": "MIT",
+  "distribution": {
+    "tier": "core",
+    "license": "open"
+  },
   "reuse": {
-    "commands": [],
-    "owned": "Manage owner dependency layout using the Present core plugin and project brain inventories."
+    "commands": [
+      "total-recall auth secret",
+      "total-recall git provision-private",
+      "total-recall ssss status",
+      "total-recall code-quality gate",
+      "total-recall code-quality report"
+    ],
+    "owned": "Own plugin creation intent, end-to-end lifecycle and conformance auditing, tier and GitHub visibility policy enforcement, and shared dependency store migration."
   },
   "auth": {
     "plugin": "auth",
@@ -22,11 +34,12 @@
       "Manage Present plugins",
       "Create, install, update, refresh, vendor, or inspect plugins",
       "Audit plugin SKILL.md and manifest.skills coverage",
-      "Audit a plugin checkout against the end-to-end plugin lifecycle checklist",
+      "Audit a plugin checkout against the end-to-end plugin lifecycle and conformance checklist",
+      "Audit or enforce 3-tier open-core and commercial GitHub repository visibility policies",
       "Audit and migrate plugin owner dependencies to the machine's shared store"
     ],
     "router": {
-      "pattern": "plugin-manager\\s+(list|info|refresh|create|install|update|vendor|audit-skills|audit-lifecycle|dependency-audit|dependency-migrate|dependency-finalize)",
+      "pattern": "plugin-manager\\s+(list|info|refresh|create|workflow-home|install|update|vendor|audit-skills|audit-lifecycle|audit-visibility|set-visibility|dependency-audit|dependency-migrate|dependency-finalize)",
       "use": "total-recall plugin-manager <subcommand>"
     },
     "owned_commands": [
@@ -98,9 +111,65 @@
       },
       {
         "name": "search",
-        "description": "Search bundled and peer plugins",
+        "description": "Unified Model A semantic discovery across Installed, Bundled Core, Signed Official Catalog, GitHub topic:present-plugin community, and Mesh Peers (zero social-proof sorting)",
         "effect": "read",
-        "output": "json"
+        "output": "json",
+        "args": [
+          {
+            "name": "query",
+            "positional": true,
+            "type": "string",
+            "label": "Search terms matching id, name, description, use cases, tasks, commands, or skills"
+          },
+          {
+            "name": "tier",
+            "flag": "--tier",
+            "type": "choice",
+            "options": [
+              "core",
+              "open",
+              "commercial"
+            ],
+            "label": "Filter by distribution tier"
+          },
+          {
+            "name": "channel",
+            "flag": "--channel",
+            "type": "choice",
+            "options": [
+              "installed",
+              "bundled",
+              "official",
+              "community",
+              "peer"
+            ],
+            "label": "Filter by discovery channel"
+          },
+          {
+            "name": "useCase",
+            "flag": "--use-case",
+            "type": "string",
+            "label": "Filter by declared use case or topic"
+          },
+          {
+            "name": "bricksOnly",
+            "flag": "--bricks-only",
+            "type": "boolean",
+            "label": "Only show plugins with standalone capability/ bricks"
+          },
+          {
+            "name": "offline",
+            "flag": "--offline",
+            "type": "boolean",
+            "label": "Skip network channels (GitHub community and live mesh peers)"
+          },
+          {
+            "name": "json",
+            "flag": "--json",
+            "type": "boolean",
+            "label": "Machine-readable JSON output"
+          }
+        ]
       },
       {
         "name": "update",
@@ -111,10 +180,130 @@
       },
       {
         "name": "create",
-        "description": "Scaffold a plugin with a private GitHub repository by default; use --local-only for offline or --public for explicit public creation",
+        "description": "Scaffold a plugin from --tier, --archetype, or --spec (PluginSpec v1) with Auth-backed private GitHub provisioning by default; commercial plugins never allow --public",
         "effect": "write",
         "output": "text",
-        "timeout_ms": 600000
+        "timeout_ms": 600000,
+        "args": [
+          {
+            "name": "id",
+            "positional": true,
+            "type": "string",
+            "label": "Plugin ID (kebab-case; optional when --spec provides id)"
+          },
+          {
+            "name": "tier",
+            "flag": "--tier",
+            "type": "choice",
+            "options": [
+              "core",
+              "open",
+              "commercial"
+            ],
+            "label": "Distribution tier"
+          },
+          {
+            "name": "archetype",
+            "flag": "--archetype",
+            "type": "choice",
+            "options": [
+              "capability-app",
+              "service-connector",
+              "commercial-managed",
+              "bundled-core",
+              "brick-only",
+              "import-bridge",
+              "workflow-home"
+            ],
+            "label": "Plugin creation archetype"
+          },
+          {
+            "name": "spec",
+            "flag": "--spec",
+            "type": "string",
+            "label": "Path to PluginSpec v1 JSON file (or - for stdin)"
+          },
+          {
+            "name": "localOnly",
+            "flag": "--local-only",
+            "type": "boolean",
+            "label": "Skip GitHub provisioning for offline development"
+          },
+          {
+            "name": "public",
+            "flag": "--public",
+            "type": "boolean",
+            "label": "Explicitly create a public GitHub repo (open/core tiers only)"
+          }
+        ]
+      },
+      {
+        "name": "workflow-home",
+        "description": "Create, list, inspect, or remove declarative workflow-only Homes rendered on Present Home's shared generative surface without a base plugin",
+        "effect": "write",
+        "output": "json",
+        "args": [
+          {
+            "name": "action",
+            "positional": true,
+            "type": "string",
+            "label": "Action: list, create, info, or remove"
+          },
+          {
+            "name": "id",
+            "flag": "--id",
+            "type": "string",
+            "label": "Workflow-only Home ID (kebab-case)"
+          },
+          {
+            "name": "name",
+            "flag": "--name",
+            "type": "string",
+            "label": "Display name"
+          },
+          {
+            "name": "description",
+            "flag": "--description",
+            "type": "string",
+            "label": "Workflow Home summary"
+          },
+          {
+            "name": "workflows",
+            "flag": "--workflows",
+            "type": "string",
+            "label": "Comma-separated Composable CLI or plugin:operation workflows"
+          },
+          {
+            "name": "plugins",
+            "flag": "--plugins",
+            "type": "string",
+            "label": "Comma-separated integrated plugin IDs"
+          },
+          {
+            "name": "accepts",
+            "flag": "--accepts",
+            "type": "string",
+            "label": "Comma-separated accepted PresentArtifactEnvelope types"
+          },
+          {
+            "name": "spec",
+            "flag": "--spec",
+            "type": "string",
+            "label": "Path to WorkflowHomeSpec JSON file (or - for stdin)"
+          },
+          {
+            "name": "allowOverlay",
+            "flag": "--allow-overlay",
+            "type": "boolean",
+            "label": "Allow overriding an installed base plugin ID"
+          },
+          {
+            "name": "json",
+            "flag": "--json",
+            "type": "boolean",
+            "label": "Machine-readable JSON output"
+          }
+        ]
       },
       {
         "name": "resume-private",
@@ -184,9 +373,43 @@
       },
       {
         "name": "publish",
-        "description": "Publish an installed plugin to the Store and generate a share link",
+        "description": "Model A zero-custody publish: verify audit-visibility and audit-lifecycle, preview or tag HEAD, and apply GitHub topic present-plugin for public repos (commercial private repos emit Official Catalog metadata only)",
         "effect": "write",
-        "output": "json"
+        "output": "json",
+        "terminal_only": true,
+        "timeout_ms": 180000,
+        "args": [
+          {
+            "name": "plugin",
+            "positional": true,
+            "type": "string",
+            "label": "Installed plugin ID"
+          },
+          {
+            "name": "path",
+            "flag": "--path",
+            "type": "string",
+            "label": "Plugin checkout path"
+          },
+          {
+            "name": "tag",
+            "flag": "--tag",
+            "type": "string",
+            "label": "Override semver release tag (default v<manifest.version>)"
+          },
+          {
+            "name": "apply",
+            "flag": "--apply",
+            "type": "string",
+            "label": "Reviewed 64-character SHA-256 preview revision"
+          },
+          {
+            "name": "json",
+            "flag": "--json",
+            "type": "boolean",
+            "label": "Machine-readable JSON output"
+          }
+        ]
       },
       {
         "name": "monetize",
@@ -207,14 +430,70 @@
         "output": "text"
       },
       {
-        "name": "audit-skills",
-        "description": "Verify every installed plugin ships SKILL.md and manifest.skills",
-        "effect": "read",
-        "output": "json"
+        "name": "scaffold-app",
+        "description": "Scaffold a standalone application (ssss-app, nextjs, react, flask) pre-composed with host-free capability bricks and bricks.lock.json, or check brick drift with --check",
+        "effect": "write",
+        "output": "json",
+        "args": [
+          {
+            "name": "name",
+            "positional": true,
+            "type": "string",
+            "label": "App name (kebab-case)"
+          },
+          {
+            "name": "template",
+            "flag": "--template",
+            "type": "choice",
+            "options": [
+              "ssss-app",
+              "nextjs",
+              "react",
+              "flask"
+            ],
+            "label": "Application template"
+          },
+          {
+            "name": "target",
+            "flag": "--target",
+            "type": "choice",
+            "options": [
+              "ssss-app",
+              "nextjs",
+              "react",
+              "flask"
+            ],
+            "label": "Application target template alias"
+          },
+          {
+            "name": "bricks",
+            "flag": "--bricks",
+            "type": "string",
+            "label": "Comma-separated capability brick plugin IDs"
+          },
+          {
+            "name": "dir",
+            "flag": "--dir",
+            "type": "string",
+            "label": "Target directory"
+          },
+          {
+            "name": "check",
+            "flag": "--check",
+            "type": "string",
+            "label": "Check bricks.lock.json drift and local tamper integrity in an existing app directory"
+          },
+          {
+            "name": "upgrade",
+            "flag": "--upgrade",
+            "type": "string",
+            "label": "Re-vendor and upgrade locked capability bricks in an existing app directory"
+          }
+        ]
       },
       {
-        "name": "audit-lifecycle",
-        "description": "Audit a plugin checkout against the complete end-to-end plugin lifecycle checklist",
+        "name": "dev",
+        "description": "Start a loopback hot-reload preview server (1440px/768px/390px viewports, state fixtures, DESIGN.md CSS hot-swap) or run --check static Home UI audit",
         "effect": "read",
         "output": "json",
         "args": [
@@ -231,10 +510,151 @@
             "label": "Installed plugin ID"
           },
           {
+            "name": "port",
+            "flag": "--port",
+            "type": "string",
+            "label": "Loopback port (default: ephemeral 127.0.0.1 port)"
+          },
+          {
+            "name": "check",
+            "flag": "--check",
+            "type": "boolean",
+            "label": "Run static Home UI and token check without starting the server"
+          },
+          {
+            "name": "all",
+            "flag": "--all",
+            "type": "boolean",
+            "label": "Audit all installed plugin Homes when combined with --check"
+          },
+          {
+            "name": "json",
+            "flag": "--json",
+            "type": "boolean",
+            "label": "Machine-readable JSON output"
+          }
+        ]
+      },
+      {
+        "name": "audit-skills",
+        "description": "Verify every installed plugin ships SKILL.md and manifest.skills",
+        "effect": "read",
+        "output": "json"
+      },
+      {
+        "name": "audit-lifecycle",
+        "description": "Audit a plugin checkout (or --all installed plugins) against the complete end-to-end plugin lifecycle and conformance checklist",
+        "effect": "read",
+        "output": "json",
+        "timeout_ms": 300000,
+        "args": [
+          {
+            "name": "path",
+            "flag": "--path",
+            "type": "string",
+            "label": "Plugin checkout path"
+          },
+          {
+            "name": "plugin",
+            "flag": "--plugin",
+            "type": "string",
+            "label": "Installed plugin ID"
+          },
+          {
+            "name": "all",
+            "flag": "--all",
+            "type": "boolean",
+            "label": "Audit all installed plugins"
+          },
+          {
             "name": "releaseReceipt",
             "flag": "--release-receipt",
             "type": "string",
             "label": "Named recorded Cloudroom release receipt"
+          },
+          {
+            "name": "json",
+            "flag": "--json",
+            "type": "boolean",
+            "label": "Machine-readable JSON output"
+          }
+        ]
+      },
+      {
+        "name": "audit-visibility",
+        "description": "Verify 3-tier open-core and closed commercial license and GitHub visibility compliance",
+        "effect": "read",
+        "output": "json",
+        "timeout_ms": 300000,
+        "args": [
+          {
+            "name": "plugin",
+            "flag": "--plugin",
+            "type": "string",
+            "label": "Installed plugin ID"
+          },
+          {
+            "name": "path",
+            "flag": "--path",
+            "type": "string",
+            "label": "Plugin checkout path"
+          },
+          {
+            "name": "all",
+            "flag": "--all",
+            "type": "boolean",
+            "label": "Audit all installed plugins"
+          },
+          {
+            "name": "localOnly",
+            "flag": "--local-only",
+            "type": "boolean",
+            "label": "Skip remote GitHub API lookup"
+          },
+          {
+            "name": "json",
+            "flag": "--json",
+            "type": "boolean",
+            "label": "Machine-readable JSON output"
+          }
+        ]
+      },
+      {
+        "name": "set-visibility",
+        "description": "Preview or apply an Auth-backed GitHub repository visibility change while blocking public exposure of commercial plugins",
+        "effect": "write",
+        "output": "json",
+        "terminal_only": true,
+        "timeout_ms": 120000,
+        "args": [
+          {
+            "name": "plugin",
+            "flag": "--plugin",
+            "type": "string",
+            "label": "Installed plugin ID"
+          },
+          {
+            "name": "path",
+            "flag": "--path",
+            "type": "string",
+            "label": "Plugin checkout path"
+          },
+          {
+            "name": "visibility",
+            "flag": "--visibility",
+            "type": "choice",
+            "options": [
+              "private",
+              "public"
+            ],
+            "label": "Target GitHub visibility",
+            "required": true
+          },
+          {
+            "name": "apply",
+            "flag": "--apply",
+            "type": "string",
+            "label": "Reviewed 64-character SHA-256 preview revision"
           },
           {
             "name": "json",
@@ -362,7 +782,7 @@
         "kind": "panel",
         "tag": "tr-plugin-manager-home",
         "module": "ui/home.js",
-        "description": "Plugin Manager lifecycle console and SKILL.md coverage audit"
+        "description": "Plugin Manager lifecycle, visibility, and SKILL.md coverage console"
       }
     ]
   },
@@ -370,7 +790,7 @@
     {
       "id": "plugin-manager",
       "path": "./skills/plugin-manager/SKILL.md",
-      "description": "Autonomous plugin lifecycle manager: create, install, update, refresh, info, library, vendor, share, and audit Present plugins and their skills."
+      "description": "Autonomous plugin lifecycle manager: create, install, update, refresh, info, library, vendor, share, and audit Present plugins, visibility tiers, and skills."
     }
   ]
 }

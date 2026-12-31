@@ -7,10 +7,10 @@ plugin: git
 id: git-publish
 intents: [commit changes, push branch, configure git auth, undo git change]
 surfaces: [page]
-operations: [commit, push, credential-helper, auth, cli, undo]
+operations: [commit, push, credential-helper, auth, cli, undo, provision-private, unlock]
 ---
 
 <section>
   <h2>Publish &amp; credential guard</h2>
-  <p>Run secret-firewalled commits and pushes, bind Total Recall git credentials, or undo recent working-tree changes.</p>
+  <p>Run secret-firewalled commits and pushes, bind Present git credentials, or undo recent working-tree changes.</p>
 </section>

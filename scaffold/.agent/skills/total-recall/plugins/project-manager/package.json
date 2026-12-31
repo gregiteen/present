@@ -1,8 +1,12 @@
 {
   "name": "tr-plugin-project-manager",
-  "version": "0.2.10",
+  "version": "0.5.1",
   "private": true,
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gregiteen/present-plugin-project-manager.git"
+  },
   "files": [
     "*.mjs",
     "plugin.json",
