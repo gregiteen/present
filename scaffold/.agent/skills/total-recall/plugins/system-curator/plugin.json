@@ -1,0 +1,423 @@
+{
+  "$schema": "https://github.com/gregiteen/present/blob/main/metadata.plugin.schema.json",
+  "id": "system-curator",
+  "name": "System Curator",
+  "version": "0.1.0",
+  "description": "Assistant-Teacher SSSS, Rules, and CLI metadata curator across Present brains and post-preflight receipts.",
+  "license": "MIT",
+  "distribution": {
+    "tier": "official",
+    "license": "open"
+  },
+  "auth": {
+    "plugin": "auth",
+    "methods": [
+      "passkey",
+      "google-oauth2"
+    ],
+    "session_verification": true
+  },
+  "scaffold": true,
+  "gate": {
+    "tasks": [
+      "Audit post-preflight receipts, pre-curate SSSS rules and daily discussions with Assistant dossiers, and grade/compact rules with Frontier Teacher invariant checks"
+    ],
+    "owned_commands": [
+      "present system-curator"
+    ]
+  },
+  "reuse": {
+    "owned": "Assistant-Teacher rule compression, post-preflight receipt triage, SSSS daily discussion curation, and CLI metadata enrichment",
+    "commands": [
+      "present ai-models infer",
+      "present rules audit",
+      "present rules sort",
+      "present ssss status"
+    ]
+  },
+  "use_cases": [
+    "curation",
+    "ssss",
+    "rules",
+    "cli-metadata"
+  ],
+  "cli": {
+    "command": "system-curator",
+    "handler": "./cli.mjs",
+    "subcommands": [
+      {
+        "name": "status",
+        "description": "Report System Curator readiness, AI Models assistant/teacher profiles, latest dossier, and undo ledger",
+        "effect": "read",
+        "output": "json",
+        "when_to_use": "Check System Curator health, configured Assistant/Teacher model profiles, and latest curation receipts.",
+        "returns": {
+          "plugin": "string",
+          "implemented": "string[]",
+          "profiles": "object",
+          "ledger": "object",
+          "_meta": "Rich return contract with owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": [],
+        "examples": [
+          "present system-curator status --json"
+        ],
+        "next_commands": [
+          "present system-curator receipts --json",
+          "present system-curator scan --global --json"
+        ],
+        "args": []
+      },
+      {
+        "name": "receipts",
+        "description": "Inspect post-preflight receipts to detect over-budget capsules, unconcised rules, and dirty brains",
+        "effect": "read",
+        "output": "json",
+        "when_to_use": "Run after preflight or during daily diagnostics to find which repositories or global capsules exceeded token budgets.",
+        "returns": {
+          "receiptCount": "number",
+          "dirtyBrains": "object[]",
+          "recentReceipts": "object[]",
+          "_meta": "Rich return contract"
+        },
+        "mutates_ssss": [],
+        "examples": [
+          "present system-curator receipts --limit 10 --json"
+        ],
+        "next_commands": [
+          "present system-curator scan --global --json"
+        ],
+        "args": [
+          {
+            "name": "limit",
+            "flag": "--limit",
+            "type": "number",
+            "required": false,
+            "label": "Maximum receipts to inspect"
+          }
+        ]
+      },
+      {
+        "name": "scan",
+        "description": "Run the Assistant pre-curation pass on the global brain or a repository checkout and save a Curation Dossier",
+        "effect": "write",
+        "output": "json",
+        "timeout_ms": 180000,
+        "when_to_use": "Pre-curate active SSSS rules, duplicate clusters, SSSS daily discussions, and CLI manifests into a compact dossier for Frontier Teacher review.",
+        "returns": {
+          "dossierId": "string",
+          "shortCircuited": "boolean",
+          "metrics": "object",
+          "topProposals": "object[]",
+          "_meta": "Rich return contract"
+        },
+        "mutates_ssss": [
+          "system-curator:dossiers"
+        ],
+        "examples": [
+          "present system-curator scan --global --json",
+          "present system-curator scan --repo . --json"
+        ],
+        "next_commands": [
+          "present system-curator grade --dry-run --json"
+        ],
+        "args": [
+          {
+            "name": "repo",
+            "flag": "--repo",
+            "type": "string",
+            "required": false,
+            "label": "Target repository path or registered brain name"
+          },
+          {
+            "name": "global",
+            "flag": "--global",
+            "type": "boolean",
+            "required": false,
+            "label": "Scan the Global Brain vault"
+          },
+          {
+            "name": "force",
+            "flag": "--force",
+            "type": "boolean",
+            "required": false,
+            "label": "Bypass diff-gate hash check"
+          }
+        ]
+      },
+      {
+        "name": "grade",
+        "description": "Run the Frontier Teacher grader and invariant verifier on a Curation Dossier (--dry-run default; --apply snapshots and writes)",
+        "effect": "write",
+        "output": "json",
+        "timeout_ms": 240000,
+        "when_to_use": "Grade an Assistant Curation Dossier with the Frontier Teacher model and deterministic negation/identifier invariant checks to produce a verified sort plan and ASD-STE100 concise rules.",
+        "returns": {
+          "gradeId": "string",
+          "applied": "boolean",
+          "teacherModelUsed": "string",
+          "summary": "object",
+          "sortPlanPath": "string",
+          "_meta": "Rich return contract"
+        },
+        "mutates_ssss": [
+          "system-curator:grades",
+          "ssss:vault:concise-reviews"
+        ],
+        "examples": [
+          "present system-curator grade --dry-run --json",
+          "present system-curator grade --dossier latest --deterministic --json"
+        ],
+        "next_commands": [
+          "present rules audit",
+          "present system-curator undo --latest --json"
+        ],
+        "args": [
+          {
+            "name": "dossier",
+            "flag": "--dossier",
+            "type": "string",
+            "required": false,
+            "label": "Dossier ID (defaults to latest)"
+          },
+          {
+            "name": "dryRun",
+            "flag": "--dry-run",
+            "type": "boolean",
+            "required": false,
+            "label": "Preview graded compression and sort plan without mutating vault rules"
+          },
+          {
+            "name": "apply",
+            "flag": "--apply",
+            "type": "boolean",
+            "required": false,
+            "label": "Snapshot affected rule files and write approved concise wordings"
+          },
+          {
+            "name": "deterministic",
+            "flag": "--deterministic",
+            "type": "boolean",
+            "required": false,
+            "label": "Use deterministic invariant grading without external model call"
+          }
+        ]
+      },
+      {
+        "name": "cli-audit",
+        "description": "Audit installed plugin manifests for enriched CLI command metadata and return-contract coverage",
+        "effect": "read",
+        "output": "json",
+        "when_to_use": "Inspect one plugin or all installed plugins for missing when_to_use, returns, mutates_ssss, examples, and next_commands metadata.",
+        "returns": {
+          "pluginsAudited": "number",
+          "fullyEnrichedPlugins": "number",
+          "reports": "object[]",
+          "_meta": "Rich return contract"
+        },
+        "mutates_ssss": [],
+        "examples": [
+          "present system-curator cli-audit --plugin system-curator --json",
+          "present system-curator cli-audit --all --json"
+        ],
+        "next_commands": [
+          "present plugin-manager refresh"
+        ],
+        "args": [
+          {
+            "name": "plugin",
+            "flag": "--plugin",
+            "type": "string",
+            "required": false,
+            "label": "Installed plugin ID"
+          },
+          {
+            "name": "all",
+            "flag": "--all",
+            "type": "boolean",
+            "required": false,
+            "label": "Audit all installed plugins"
+          }
+        ]
+      },
+      {
+        "name": "daily",
+        "description": "Execute the diff-gated post-preflight and SSSS daily discussion Assistant-Teacher curation sweep",
+        "effect": "write",
+        "output": "json",
+        "timeout_ms": 300000,
+        "when_to_use": "Run via scheduled Present Automations on the Cloud node or on demand after preflight to curate changed SSSS vaults and rules.",
+        "returns": {
+          "shortCircuited": "boolean",
+          "dossierId": "string",
+          "gradeId": "string",
+          "summary": "object",
+          "_meta": "Rich return contract"
+        },
+        "mutates_ssss": [
+          "system-curator:dossiers",
+          "system-curator:grades"
+        ],
+        "examples": [
+          "present system-curator daily --dry-run --json"
+        ],
+        "next_commands": [
+          "present system-curator status --json"
+        ],
+        "args": [
+          {
+            "name": "dryRun",
+            "flag": "--dry-run",
+            "type": "boolean",
+            "required": false,
+            "label": "Run scan and Teacher grading without mutating canonical vault files"
+          },
+          {
+            "name": "force",
+            "flag": "--force",
+            "type": "boolean",
+            "required": false,
+            "label": "Force pass even when vault content hash is unchanged"
+          }
+        ]
+      },
+      {
+        "name": "undo",
+        "description": "Transactionally restore prior vault rule files from a saved System Curator snapshot",
+        "effect": "write",
+        "output": "json",
+        "when_to_use": "Roll back an applied System Curator transaction by transaction ID or --latest.",
+        "returns": {
+          "restored": "boolean",
+          "transactionId": "string",
+          "restoredFilesCount": "number",
+          "_meta": "Rich return contract"
+        },
+        "mutates_ssss": [
+          "ssss:vault:restore"
+        ],
+        "examples": [
+          "present system-curator undo --latest --json"
+        ],
+        "next_commands": [
+          "present compile"
+        ],
+        "args": [
+          {
+            "name": "tx",
+            "flag": "--tx",
+            "type": "string",
+            "required": false,
+            "label": "Transaction ID to roll back"
+          },
+          {
+            "name": "latest",
+            "flag": "--latest",
+            "type": "boolean",
+            "required": false,
+            "label": "Roll back the most recent transaction"
+          }
+        ]
+      }
+    ]
+  },
+  "status": {
+    "command": "status",
+    "refresh_seconds": 60
+  },
+  "tasks": [
+    {
+      "intent": "Run diff-gated Assistant pre-curation and Frontier Teacher grading across SSSS discussions, rules, and CLI metadata",
+      "schedule": "15 4 * * *",
+      "command": "daily",
+      "placement": "selected-node"
+    }
+  ],
+  "capability": {
+    "entry": "capability/index.mjs",
+    "exports": [
+      "describeCapability",
+      "createClient",
+      "estimateRuleTokens",
+      "extractProtectedSpans",
+      "verifyRuleRewrite",
+      "compressRuleDeterministic",
+      "clusterNearDuplicateRules",
+      "inferRulePlacement",
+      "triageSsssDailyNodes",
+      "auditCliManifestMetadata",
+      "wrapCliReturnEnvelope",
+      "buildCuratorDossier",
+      "gradeCuratorDossier"
+    ]
+  },
+  "deploy": {
+    "targets": [
+      "ssss-app",
+      "nextjs",
+      "react",
+      "flask"
+    ],
+    "required_ssss_version": ">=0.9.3",
+    "access_grants": [
+      "ssss:vault:read",
+      "ssss:vault:write",
+      "ssss:events:append"
+    ]
+  },
+  "skills": [
+    {
+      "id": "system-curator",
+      "path": "./skills/system-curator/SKILL.md",
+      "description": "Assistant-Teacher SSSS, Rules, and CLI metadata curator across Present brains and post-preflight receipts."
+    }
+  ],
+  "branding": {
+    "color": "#7b417d",
+    "accent": "#d1a1e6",
+    "logo": "ui/logo.svg",
+    "font": "system",
+    "logoAlt": "System Curator mark",
+    "tokens": {
+      "version": 1,
+      "onPrimary": "#f7f9fc",
+      "onAccent": "#17212b",
+      "light": {
+        "surface": "#eef1f3",
+        "text": "#26323d",
+        "primaryInk": "#7b417d",
+        "accentInk": "#7b417d"
+      },
+      "dark": {
+        "surface": "#2b3038",
+        "text": "#e5e9ed",
+        "primaryInk": "#d1a1e6",
+        "accentInk": "#d1a1e6"
+      }
+    }
+  },
+  "ui": {
+    "home": "home",
+    "design_tokens": "DESIGN.md",
+    "elements": [
+      {
+        "id": "home",
+        "kind": "panel",
+        "tag": "tr-system-curator-home",
+        "module": "ui/home.js",
+        "description": "Bespoke interactive System Curator Plugin Home for Assistant-Teacher rule curation, post-preflight receipts, and CLI metadata audits",
+        "props": {
+          "host": {
+            "type": "object",
+            "required": true
+          }
+        }
+      }
+    ]
+  },
+  "native_home_reads": [
+    "status",
+    "receipts",
+    "cli-audit"
+  ]
+}

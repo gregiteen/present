@@ -1,0 +1,30 @@
+{
+  "name": "tr-plugin-system-curator",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.29.0",
+  "description": "Assistant-Teacher SSSS, Rules, and CLI metadata curator across Present brains and post-preflight receipts.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "ssss": "ssss",
+    "export": "ssss export vault --profile sale --out dist/bundle.ucw.json",
+    "validate": "ssss conformance --engine"
+  },
+  "dependencies": {
+    "@gregiteen/ssss-cli": "0.18.0"
+  },
+  "files": [
+    "README.md",
+    "LICENSE",
+    "DESIGN.md",
+    "BRICK.md",
+    "plugin.json",
+    "cli.mjs",
+    "capability/",
+    "ui/",
+    "skills/system-curator/",
+    "test/"
+  ],
+  "license": "MIT"
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Generate and sign `src/core/official-catalog.json` with a real Ed25519 signature
- * from the verified 19 bundled default plugins (`DEFAULT_PLUGIN_IDS`).
+ * from the verified 20 bundled default plugins (`DEFAULT_PLUGIN_IDS`).
  * Never writes any private key to disk.
  */
 import crypto from 'node:crypto';
@@ -33,7 +33,7 @@ for (const id of DEFAULT_PLUGIN_IDS) {
     description: manifest?.description || '',
     tier: 'core',
     bundled: true,
-    repo: `https://github.com/gregiteen/present-plugin-${id}`,
+    repo: id === "system-curator" ? "https://github.com/gregiteen/tr-plugin-system-curator" : `https://github.com/gregiteen/present-plugin-${id}`,
     commit: null,
     use_cases: Array.isArray(manifest?.use_cases) ? manifest.use_cases : [],
   });

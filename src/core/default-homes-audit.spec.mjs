@@ -27,9 +27,9 @@ function walkUiFiles(dir, out = []) {
   return out;
 }
 
-describe('19 Bundled Default Plugin Homes & Auth Credential Boundary Audit (PR-LAUNCH-03)', () => {
-  it('resolves all 19 DEFAULT_PLUGIN_IDS with valid manifests, Home modules, DESIGN.md, and zero credential-entry forms outside Auth', () => {
-    expect(DEFAULT_PLUGIN_IDS).toHaveLength(19);
+describe('20 Bundled Default Plugin Homes & Auth Credential Boundary Audit (PR-LAUNCH-03)', () => {
+  it('resolves all 20 DEFAULT_PLUGIN_IDS with valid manifests, Home modules, DESIGN.md, and zero credential-entry forms outside Auth', () => {
+    expect(DEFAULT_PLUGIN_IDS).toHaveLength(20);
     const summary = [];
 
     const violations = [];
@@ -76,7 +76,7 @@ describe('19 Bundled Default Plugin Homes & Auth Credential Boundary Audit (PR-L
       });
     }
 
-    expect(summary).toHaveLength(19);
+    expect(summary).toHaveLength(20);
     expect(violations).toEqual([]);
   });
 });

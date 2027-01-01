@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "publisher": "iiiii",
-  "updatedAt": "2026-12-29T20:27:10.799Z",
+  "updatedAt": "2027-01-01T02:38:42.797Z",
   "plugins": [
     {
       "id": "auth",
       "name": "Auth & Secrets",
-      "version": "1.3.23",
+      "version": "1.3.26",
       "description": "Encrypted credentials, repository bindings, dashboard sign-in and access across brains and machines.",
       "tier": "core",
       "bundled": true,
@@ -20,7 +20,7 @@
     {
       "id": "ssss",
       "name": "SSSS",
-      "version": "0.2.12",
+      "version": "0.2.13",
       "description": "Canonical SSSS distribution, scaffolding and validation for Present installations.",
       "tier": "core",
       "bundled": true,
@@ -34,8 +34,8 @@
     {
       "id": "mesh",
       "name": "Headscale",
-      "version": "0.3.13",
-      "description": "Control-server mesh administration, Tailscale SSH, and peer node discovery.",
+      "version": "0.4.1",
+      "description": "Control-server mesh administration, Tailscale SSH, peer node discovery, and unified cross-node VFS.",
       "tier": "core",
       "bundled": true,
       "repo": "https://github.com/gregiteen/present-plugin-mesh",
@@ -45,7 +45,7 @@
     {
       "id": "openwiki",
       "name": "OpenWiki",
-      "version": "0.5.11",
+      "version": "0.5.12",
       "description": "Multi-repo knowledge graph and documentation wiki engine for Present.",
       "tier": "core",
       "bundled": true,
@@ -56,7 +56,7 @@
     {
       "id": "composable-cli",
       "name": "Composable CLI",
-      "version": "0.4.10",
+      "version": "0.4.11",
       "description": "Dynamic agent command composition engine with pipeline registration, versioning, and execution.",
       "tier": "core",
       "bundled": true,
@@ -67,7 +67,7 @@
     {
       "id": "meta-harness",
       "name": "Metaharness",
-      "version": "0.5.85",
+      "version": "0.5.86",
       "description": "Discover, configure, document, track, and run coding agent harnesses through Present across mesh nodes.",
       "tier": "core",
       "bundled": true,
@@ -78,7 +78,7 @@
     {
       "id": "code-quality",
       "name": "Code Quality",
-      "version": "0.4.16",
+      "version": "0.4.17",
       "description": "Repository quality status, gate coverage, lint rules, and test compliance reporting.",
       "tier": "core",
       "bundled": true,
@@ -91,7 +91,7 @@
     {
       "id": "security",
       "name": "Security Assessments",
-      "version": "0.4.9",
+      "version": "0.4.10",
       "description": "Machine and device security assessments for macOS, Linux, Windows, Android, Chromebook, iPhone and iPad, with explicit measured and manual coverage.",
       "tier": "core",
       "bundled": true,
@@ -102,7 +102,7 @@
     {
       "id": "embeddings",
       "name": "Embeddings",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "description": "Local embedding model management: provider/model status, benchmark, index build and coverage",
       "tier": "core",
       "bundled": true,
@@ -116,7 +116,7 @@
     {
       "id": "git",
       "name": "Git",
-      "version": "2.5.7",
+      "version": "2.5.8",
       "description": "The whole git CLI through Present: sign-in from the auth store, guarded commits and pushes, undo, fleet state, and the intent behind every change.",
       "tier": "core",
       "bundled": true,
@@ -129,7 +129,7 @@
     {
       "id": "automations",
       "name": "Automations",
-      "version": "1.4.21",
+      "version": "1.4.22",
       "description": "Run scheduled plugin tasks and inspect automation sources, triggers, observed outcomes and coverage across the mesh.",
       "tier": "core",
       "bundled": true,
@@ -143,7 +143,7 @@
     {
       "id": "operator-alerts",
       "name": "Operator Alerts",
-      "version": "1.1.23",
+      "version": "1.1.24",
       "description": "Operator alert dispatcher across desktop notifications, SMS, and webhook endpoints with quiet hours.",
       "tier": "core",
       "bundled": true,
@@ -170,7 +170,7 @@
     {
       "id": "storage",
       "name": "Storage",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "description": "Unified mesh and cloud filestore inventory, capacity, backup, restore and safe storage lifecycle management",
       "tier": "core",
       "bundled": true,
@@ -183,7 +183,7 @@
     {
       "id": "project-manager",
       "name": "Project Manager",
-      "version": "0.2.10",
+      "version": "0.5.4",
       "description": "The sanctioned front door for project work: resolve the owning project, track direct or orchestrated work in its five Project Manager documents and Action Log, and verify closure.",
       "tier": "core",
       "bundled": true,
@@ -196,8 +196,8 @@
     {
       "id": "plugin-manager",
       "name": "Plugin Manager",
-      "version": "0.1.6",
-      "description": "Autonomous plugin lifecycle manager: create, install, update, refresh, info, library, vendor, share, and audit Present plugins and their skills.",
+      "version": "0.2.1",
+      "description": "Autonomous plugin lifecycle manager: create, install, update, refresh, info, library, vendor, share, and audit Present plugins, visibility tiers, and skills.",
       "tier": "core",
       "bundled": true,
       "repo": "https://github.com/gregiteen/present-plugin-plugin-manager",
@@ -209,7 +209,7 @@
     {
       "id": "wifi",
       "name": "Wi-Fi",
-      "version": "0.1.9",
+      "version": "0.1.10",
       "description": "Inspect and manage OS-level Wi-Fi interfaces, scans, saved profiles, and connections locally and across mesh nodes.",
       "tier": "core",
       "bundled": true,
@@ -223,7 +223,7 @@
     {
       "id": "creative-search",
       "name": "Creative Search",
-      "version": "2.2.1",
+      "version": "2.4.2",
       "description": "SearXNG-powered creative metasearch with categories, deep research, and memory integration.",
       "tier": "core",
       "bundled": true,
@@ -239,17 +239,33 @@
     {
       "id": "decision",
       "name": "Decisions",
-      "version": "0.4.7",
+      "version": "0.4.8",
       "description": "Typed decisions (choice, yes/no, score) on the OpenAI Decisions API or OpenRouter, with confidence gates, fallbacks and SSSS decision records.",
       "tier": "core",
       "bundled": true,
       "repo": "https://github.com/gregiteen/present-plugin-decision",
       "commit": null,
       "use_cases": []
+    },
+    {
+      "id": "system-curator",
+      "name": "System Curator",
+      "version": "0.1.0",
+      "description": "Assistant-Teacher SSSS, Rules, and CLI metadata curator across Present brains and post-preflight receipts.",
+      "tier": "core",
+      "bundled": true,
+      "repo": "https://github.com/gregiteen/tr-plugin-system-curator",
+      "commit": null,
+      "use_cases": [
+        "curation",
+        "ssss",
+        "rules",
+        "cli-metadata"
+      ]
     }
   ],
   "signature": {
     "algorithm": "ed25519",
-    "value": "2X5fJMe5LKPq7IQ4dlN13JsFFzjTiCvySOGf5E0y2h34abiSalq7Qvun1fMJqw8l0WxTP6+mhAZCxVklHqMnDA=="
+    "value": "gUiwR/4Awa5B9UI3fcAeMWlTDtl9h5TVsOuYXzw8NF81Ra/I5lUZs9La1FQnlmcciwfgkrvKUUIS80temXgrAg=="
   }
 }

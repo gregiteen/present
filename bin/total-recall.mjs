@@ -2,6 +2,7 @@
 // First: a systemd unit or timer may start the CLI without HOME (see process-home.mjs).
 import '../src/core/process-home.mjs';
 import fs from 'node:fs';
+import { installCliReturn, notePluginRoute } from '../src/core/cli-return-context.mjs';
 
 /**
  * total-recall CLI
@@ -207,6 +208,7 @@ async function main() {
             const pluginArgs = args.slice(1);
             const subAction = pluginArgs[0];
             const isHelp = pluginArgs.includes('--help') || pluginArgs.includes('-h');
+            notePluginRoute(p.manifest, subAction, isHelp);
             const isComposableMutation = p.id === 'composable-cli' && !isHelp
               && ['create', 'update', 'remove', 'rollback', 'promote'].includes(subAction);
             let beforeSnapshot = null;
@@ -389,4 +391,5 @@ async function main() {
   }
 }
 
+installCliReturn();
 main();

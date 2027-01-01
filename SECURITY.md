@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Present (`present-cli` / `@gregiteen/present` / `total-recall-brain`) supports security updates on the latest `3.52.x` minor release line and its 19 bundled MIT default plugins (`DEFAULT_PLUGIN_IDS`).
+Present (`present-cli` / `@gregiteen/present` / `total-recall-brain`) supports security updates on the latest `3.52.x` minor release line and its 20 bundled MIT default plugins (`DEFAULT_PLUGIN_IDS`).
 
 | Version | Supported |
 | --- | --- |
