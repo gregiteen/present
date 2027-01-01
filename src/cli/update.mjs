@@ -9,12 +9,14 @@
  *   npx total-recall update --install-autopull [--port N] [--no-build]
  */
 
+import os from 'node:os';
 import {
   runPackageAutoUpdate,
   fetchLatestNpmVersion,
   isPackageAutoUpdateEnabled,
   PACKAGE_NAME,
 } from '../core/package-auto-update.mjs';
+import { ensurePrivatePresentDir } from '../core/cli-return-context.mjs';
 import { brainDir } from '../core/config.mjs';
 import { installAutoPull } from '../core/autopull-install.mjs';
 import { updateAllBrains, ensureBrainDefaults, publishedBrainPackageVersions } from '../core/brain-updates.mjs';
@@ -181,6 +183,7 @@ export default async function update(args = []) {
     return report;
   }
   if (opts.defaults) {
+    if (!process.env._TR_TEST_AGENT_DIR) ensurePrivatePresentDir(os.homedir());
     const report = ensureBrainDefaults({ brainDir, roots: opts.repos });
     // The refresh writes plugin files without the plugin store; make the records true.
     try {
@@ -200,6 +203,7 @@ export default async function update(args = []) {
     return report;
   }
   if(opts.automatic){
+    if (!process.env._TR_TEST_AGENT_DIR) ensurePrivatePresentDir(os.homedir());
     const report=await runAutomaticBrainUpdates({brainDir,force:opts.force,fleet:!opts.localOnly});
     console.log(JSON.stringify(report,null,2));
     if(report.failed)process.exitCode=1;
@@ -207,6 +211,9 @@ export default async function update(args = []) {
   }
 
   if (opts.allBrains) {
+    if (opts.apply && !opts.dryRun && !opts.onlyRepos && !process.env._TR_TEST_AGENT_DIR) {
+      ensurePrivatePresentDir(os.homedir());
+    }
     const summary = await updateAllBrains({ brainDir, roots: opts.repos,
       dryRun: !opts.apply || opts.dryRun, ensureDefaults: !opts.onlyRepos, onlyRepos: opts.onlyRepos, installMissing: opts.installMissing === true });
     if (summary.failed) process.exitCode = 1;

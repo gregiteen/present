@@ -1,6 +1,13 @@
 {
   "$schema": "https://github.com/gregiteen/total-recall/blob/main/metadata.plugin.schema.json",
   "id": "storage",
+  "branding": {
+    "name": "Storage",
+    "color": "#157e74",
+    "accent": "#66d4be",
+    "font": "ibm-plex",
+    "logo": "ui/logo.svg"
+  },
   "name": "Storage",
   "version": "0.1.2",
   "description": "Unified mesh and cloud filestore inventory, capacity, backup, restore and safe storage lifecycle management",
@@ -42,19 +49,79 @@
         "name": "status",
         "description": "Show implemented Storage capabilities",
         "effect": "read",
-        "output": "json"
+        "output": "json",
+        "when_to_use": "Show implemented Storage capabilities.",
+        "returns": {
+          "ok": "boolean",
+          "status": "storage readiness and capability state",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present storage status --json"
+        ],
+        "next_commands": [
+          "present storage home-summary --json",
+          "present storage inventory --json"
+        ]
+      },
+      {
+        "name": "home-summary",
+        "description": "Read only the selected execution node's redacted primary capacity; no provider queries or paths",
+        "effect": "read",
+        "output": "json",
+        "args": [],
+        "when_to_use": "Read only the selected execution node's redacted primary capacity; no provider queries or paths.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for storage home-summary",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present storage home-summary --json"
+        ],
+        "next_commands": [
+          "present storage status --json"
+        ]
       },
       {
         "name": "inventory",
         "description": "Read live primary disk capacity across mesh and provider connection metadata",
         "effect": "read",
-        "output": "json"
+        "output": "json",
+        "when_to_use": "Read live primary disk capacity across mesh and provider connection metadata.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for storage inventory",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present storage inventory --json"
+        ],
+        "next_commands": [
+          "present storage status --json"
+        ]
       },
       {
         "name": "mounts",
         "description": "Read mounted filesystems and identify local APFS shared capacity pools",
         "effect": "read",
-        "output": "json"
+        "output": "json",
+        "when_to_use": "Read mounted filesystems and identify local APFS shared capacity pools.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for storage mounts",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present storage mounts --json"
+        ],
+        "next_commands": [
+          "present storage status --json"
+        ]
       },
       {
         "name": "drive-browse",
@@ -93,6 +160,19 @@
             "flag": "--limit",
             "type": "number"
           }
+        ],
+        "when_to_use": "Browse paginated Drive folder metadata through Google Accounts.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for storage drive-browse",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present storage drive-browse --account <account> --json"
+        ],
+        "next_commands": [
+          "present storage status --json"
         ]
       },
       {
@@ -120,6 +200,19 @@
             "flag": "--limit",
             "type": "number"
           }
+        ],
+        "when_to_use": "List member-accessible shared drives through Google Accounts.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for storage shared-drives",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present storage shared-drives --account <account> --json"
+        ],
+        "next_commands": [
+          "present storage status --json"
         ]
       },
       {
@@ -154,13 +247,39 @@
             "flag": "--max-pages",
             "type": "number"
           }
+        ],
+        "when_to_use": "Recursively inventory Drive metadata with bounded page budget; no downloads or writes.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for storage drive-scan",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present storage drive-scan --account <account> --json"
+        ],
+        "next_commands": [
+          "present storage status --json"
         ]
       },
       {
         "name": "backup-health",
         "description": "Inspect existing backup automation outcomes without changing schedules",
         "effect": "read",
-        "output": "json"
+        "output": "json",
+        "when_to_use": "Inspect existing backup automation outcomes without changing schedules.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for storage backup-health",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present storage backup-health --json"
+        ],
+        "next_commands": [
+          "present storage status --json"
+        ]
       },
       {
         "name": "pressure",
@@ -175,6 +294,19 @@
             "flag": "--target",
             "type": "string"
           }
+        ],
+        "when_to_use": "Read current disk pressure, recent history, cache preview and separate external pool capacity.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for storage pressure",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present storage pressure --json"
+        ],
+        "next_commands": [
+          "present storage status --json"
         ]
       },
       {
@@ -198,6 +330,19 @@
             "flag": "--reserve",
             "type": "string"
           }
+        ],
+        "when_to_use": "Inspect an explicitly selected regular file's logical and allocated size without opening its contents; preview capacity placement only.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for storage source-file-plan",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present storage source-file-plan --file <file> --json"
+        ],
+        "next_commands": [
+          "present storage status --json"
         ]
       },
       {
@@ -227,6 +372,19 @@
             "flag": "--reserve",
             "type": "string"
           }
+        ],
+        "when_to_use": "Inspect explicitly selected directory metadata with bounded traversal and hardlink deduplication; no content reads or transfer authorization.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for storage directory-plan",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present storage directory-plan --directory <directory> --json"
+        ],
+        "next_commands": [
+          "present storage status --json"
         ]
       },
       {
@@ -244,6 +402,19 @@
             "type": "string",
             "required": true
           }
+        ],
+        "when_to_use": "Verify generated fixture copy and recovery across distinct observed capacity pools in an explicitly designated non-protected directory.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for storage cross-pool-drill",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": true,
+        "examples": [
+          "present storage cross-pool-drill --destination <destination> --json"
+        ],
+        "next_commands": [
+          "present storage status --json"
         ]
       },
       {
@@ -252,7 +423,20 @@
         "effect": "write",
         "output": "json",
         "terminal_only": true,
-        "timeout_ms": 60000
+        "timeout_ms": 60000,
+        "when_to_use": "Verify exclusive copy and restore of generated local fixture bytes; no external source or destination.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for storage copy-drill",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": true,
+        "examples": [
+          "present storage copy-drill --json"
+        ],
+        "next_commands": [
+          "present storage status --json"
+        ]
       },
       {
         "name": "placement-plan",
@@ -280,6 +464,19 @@
             "flag": "--source-mount",
             "type": "string"
           }
+        ],
+        "when_to_use": "Rank distinct local capacity pools for a proposed copy; no transfer authorization or mutation.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for storage placement-plan",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present storage placement-plan --size <size> --json"
+        ],
+        "next_commands": [
+          "present storage status --json"
         ]
       },
       {
@@ -287,7 +484,20 @@
         "description": "Preview protected host cache reclamation through System Monitor; never delete files",
         "effect": "read",
         "output": "json",
-        "timeout_ms": 60000
+        "timeout_ms": 60000,
+        "when_to_use": "Preview protected host cache reclamation through System Monitor; never delete files.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for storage cleanup-plan",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present storage cleanup-plan --json"
+        ],
+        "next_commands": [
+          "present storage status --json"
+        ]
       },
       {
         "name": "restore-drill",
@@ -295,10 +505,26 @@
         "effect": "write",
         "output": "json",
         "terminal_only": true,
-        "timeout_ms": 300000
+        "timeout_ms": 300000,
+        "when_to_use": "Run an isolated encrypted Restic fixture backup and restore verification.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for storage restore-drill",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": true,
+        "examples": [
+          "present storage restore-drill --json"
+        ],
+        "next_commands": [
+          "present storage status --json"
+        ]
       }
     ]
   },
+  "native_home_reads": [
+    "home-summary"
+  ],
   "ui": {
     "home": "home",
     "design_tokens": "DESIGN.md",
@@ -308,7 +534,13 @@
         "kind": "panel",
         "tag": "tr-storage-home",
         "module": "ui/home.js",
-        "description": "Storage pressure, inventory, mounts, recovery and read-only Drive browsing"
+        "description": "Storage pressure, inventory, mounts, recovery and read-only Drive browsing",
+        "props": {
+          "host": {
+            "type": "object",
+            "required": true
+          }
+        }
       }
     ]
   },

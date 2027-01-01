@@ -23,7 +23,7 @@ import { spawnSync, spawn } from 'node:child_process';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CORE_DIR, findSkillDir, runCore } from './commands/run-core.mjs';
-import { printCachedReport, wantsStructuredReport } from './core/report-data.mjs';
+import { printCachedReport, wantsStructuredReport, readNativeHomeSummary } from './core/report-data.mjs';
 import { ensureGates, NEEDS_ATTENTION } from './core/ensure.mjs';
 import { fleetCoverage, gateStatus, repoCoverage } from './core/coverage.mjs';
 import { fleetStatus } from './core/fleet-status.mjs';
@@ -85,6 +85,7 @@ const EARLY_HELP = new Map([
   ['cloudroom-prepare', 'cloudroom-prepare --node <mesh-node> --image sha256:<base-image> [--repo <path>] [--json]'],
   ['snapshot', 'snapshot (--node <name> | --host <user@host>) [--port N] [--identity <file>] [--name <dir>] [--install] [--source-only] [--omit-env] [--include-path <path>]... [--exclude-path <path>]... [--dry-run] [--json]'],
   ['gate-status', 'gate-status [--json]'],
+  ['home-summary', 'home-summary [--json]'],
   ['config', 'config get|set|unset|validate|rebuild|import|check|schema [arguments] [--json]\n  get [path], set <path> <value>, unset <path>'],
   ['gate', 'gate list|add|remove [arguments] [--json]'],
   ['detect', 'detect [--apply] [--force] [--json]'],
@@ -196,6 +197,12 @@ export async function run(argv = []) {
     } catch (err) {
       fail(err.message, 1);
     }
+    return;
+  }
+
+  if (verb === 'home-summary') {
+    try { console.log(JSON.stringify(readNativeHomeSummary(rest))); }
+    catch { console.log(JSON.stringify({ok:false,error:'Native quality summary unavailable or invalid arguments'})); process.exitCode=2; }
     return;
   }
 
@@ -348,16 +355,16 @@ export async function run(argv = []) {
 
   if (verb === 'test') {
     if (rest.includes('--background')) return runInBackground([verb, ...rest.filter(a => a !== '--background')], { json: rest.includes('--json') });
-    const usage = 'Usage: total-recall code-quality test [--repo <path>] [--only <id>] [--json] [--background] [-- <test args>]\n' +
+    const usage = 'Usage: total-recall code-quality test [--repo <path>] [--only <id>] [--route auto|local|mesh|cloudroom [--node <mesh-node>] [--image sha256:<digest>] [--include-path <path>]... [--exclude-path <path>]... [--wait <seconds>]] [--json] [--background] [-- <test args>]\n' +
       'Run the repository test command (the configured test check) with optional extra args, e.g. a spec path. ' +
       'Use this instead of npx/npm/vitest: it is the owning CLI for tests.';
     const cut = rest.indexOf('--');
     const flagArgs = cut >= 0 ? rest.slice(0, cut) : rest;
     const extraArgs = cut >= 0 ? rest.slice(cut + 1) : [];
     if (flagArgs.includes('--help') || flagArgs.includes('-h')) { console.log(usage); return; }
-    const valueOf = (name) => { const i = flagArgs.indexOf(name); return i >= 0 ? flagArgs[i + 1] : undefined; };
-    const repo = valueOf('--repo') ? path.resolve(valueOf('--repo')) : process.cwd();
-    const only = valueOf('--only');
+    const valueOfFlag = (name) => { const i = flagArgs.indexOf(name); return i >= 0 ? flagArgs[i + 1] : undefined; };
+    const repo = valueOfFlag('--repo') ? path.resolve(valueOfFlag('--repo')) : process.cwd();
+    const only = valueOfFlag('--only');
     const json = flagArgs.includes('--json');
     const skillDir = path.join(repo, '.agent', 'skills', 'code-quality');
     const cfgPath = path.join(skillDir, 'config.json');
@@ -366,30 +373,59 @@ export async function run(argv = []) {
       const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
       const checks = (cfg.checks || []).filter(c => (only ? c.id === only : c.id === 'test'));
       if (!checks.length) throw new Error(only ? 'No check matches --only ' + only : 'No "test" check configured. Add one: total-recall code-quality gate add');
+
+      let routedEvidence = null;
+      const wantsRouting = flagArgs.includes('--route') || flagArgs.includes('--node') || flagArgs.includes('--image');
+      if (wantsRouting) {
+        const { routeRun } = await import('./commands/route.mjs');
+        const requestedRoute = valueOfFlag('--route');
+        if (extraArgs.length && (requestedRoute === 'mesh' || requestedRoute === 'cloudroom')) {
+          throw new Error('Remote routed test runs execute the configured check command without passthrough "--" arguments');
+        }
+        const routeArgs = ['--tier', 'full', ...(!only ? ['--only', 'test'] : []), ...flagArgs.filter(a => a !== '--tier')];
+        const evidence = await routeRun(routeArgs, { cwd: repo, includeLocal: requestedRoute === 'auto' });
+        if (!evidence.local) {
+          console.log(JSON.stringify(evidence, null, json ? 0 : 2));
+          if (!evidence.ok) process.exitCode = evidence.exitCode || 2;
+          return;
+        }
+        routedEvidence = evidence;
+      }
+
+      const { acquireComputeLease } = await import('./core/capacity-admission.mjs');
+      const lease = await acquireComputeLease({ repoRoot: repo, kind: 'test' });
       let exitCode = 0;
       const results = [];
-      for (const check of checks) {
-        if (!Array.isArray(check.cmd) || !check.cmd.length) throw new Error('Check ' + check.id + ' has no cmd');
-        const [cmd, ...baseArgs] = check.cmd;
-        // npm/pnpm/yarn scripts only forward args after `--` (npm test <path> would be read as an npm flag).
-        const needsDashes = extraArgs.length && ['npm', 'pnpm', 'yarn', 'bun'].includes(path.basename(cmd)) && !baseArgs.includes('--');
-        const args = [...baseArgs, ...(needsDashes ? ['--'] : []), ...extraArgs];
-        const cwd = path.resolve(repo, check.cwd || '.');
-        if (!json) console.error('[code-quality test] ' + check.id + ': ' + cmd + ' ' + args.join(' '));
-        const started = Date.now();
-        // Do not leak the plugin runner's host TR_PACKAGE_ROOT/TR_DAEMON_MODE into the repo's tests.
-        const testEnv = { ...process.env };
-        delete testEnv.TR_PACKAGE_ROOT;
-        delete testEnv.TR_DAEMON_MODE;
-        const out = spawnSync(cmd, args, { cwd, stdio: json ? ['ignore', 'pipe', 'pipe'] : 'inherit', env: testEnv, encoding: 'utf8', timeout: ((check.timeoutSeconds ?? 3600) * 1000), maxBuffer: 64 * 1024 * 1024 });
-        const code = out.status ?? 1;
-        results.push({ id: check.id, cmd: [cmd, ...args], cwd, exitCode: code, durationMs: Date.now() - started, ...(json ? { stdout: out.stdout || '', stderr: out.stderr || '' } : {}) });
-        if (json) { if (out.stdout) process.stdout.write(out.stdout); if (out.stderr) process.stderr.write(out.stderr); }
-        if (code !== 0) { exitCode = code; break; }
+      try {
+        for (const check of checks) {
+          if (!Array.isArray(check.cmd) || !check.cmd.length) throw new Error('Check ' + check.id + ' has no cmd');
+          const [cmd, ...baseArgs] = check.cmd;
+          // npm/pnpm/yarn scripts only forward args after `--` (npm test <path> would be read as an npm flag).
+          const needsDashes = extraArgs.length && ['npm', 'pnpm', 'yarn', 'bun'].includes(path.basename(cmd)) && !baseArgs.includes('--');
+          const args = [...baseArgs, ...(needsDashes ? ['--'] : []), ...extraArgs];
+          const cwd = path.resolve(repo, check.cwd || '.');
+          if (!json) console.error('[code-quality test] ' + check.id + ': ' + cmd + ' ' + args.join(' '));
+          const started = Date.now();
+          // Do not leak the plugin runner's host TR_PACKAGE_ROOT/TR_DAEMON_MODE into the repo's tests.
+          const testEnv = { ...process.env };
+          delete testEnv.TR_PACKAGE_ROOT;
+          delete testEnv.TR_DAEMON_MODE;
+          const out = spawnSync(cmd, args, { cwd, stdio: json ? ['ignore', 'pipe', 'pipe'] : 'inherit', env: testEnv, encoding: 'utf8', timeout: ((check.timeoutSeconds ?? 3600) * 1000), maxBuffer: 64 * 1024 * 1024 });
+          const code = out.status ?? 1;
+          results.push({ id: check.id, cmd: [cmd, ...args], cwd, exitCode: code, durationMs: Date.now() - started, ...(json ? { stdout: out.stdout || '', stderr: out.stderr || '' } : {}) });
+          if (json) { if (out.stdout) process.stdout.write(out.stdout); if (out.stderr) process.stderr.write(out.stderr); }
+          if (code !== 0) { exitCode = code; break; }
+        }
+      } finally {
+        await lease.release();
       }
-      if (json) console.log(JSON.stringify({ ok: exitCode === 0, exitCode, results }, null, 2));
+      if (json) console.log(JSON.stringify({ ok: exitCode === 0, exitCode, results, ...(routedEvidence ? { routed: routedEvidence } : {}) }, null, 2));
       if (exitCode) process.exitCode = exitCode;
-    } catch (error) { fail(error.message, 2); }
+    } catch (error) {
+      if (json) console.log(JSON.stringify({ ok: false, exitCode: 2, error: error.message }));
+      else fail(error.message, 2);
+      process.exitCode = 2;
+    }
     return;
   }
 
@@ -413,7 +449,7 @@ export async function run(argv = []) {
           // Local target: run the configured gates in place through the core runner.
           const { runCore } = await import('./commands/run-core.mjs');
           const tier = evidence.args?.[1] || 'fast';
-          const checkArgs = ['--tier', tier, ...(evidence.repo ? ['--repo', evidence.repo] : [])];
+          const checkArgs = [...(Array.isArray(evidence.args) && evidence.args.length ? evidence.args : ['--tier', tier]), ...(evidence.repo ? ['--repo', evidence.repo] : [])];
           const { exitCode } = runCore('check.mjs', checkArgs, { quiet: json, ...(evidence.repo ? { cwd: evidence.repo } : {}) });
           if (json) console.log(JSON.stringify({ ok: exitCode === 0, exitCode, tier, routed: evidence }, null, 2));
           if (exitCode) process.exitCode = exitCode;

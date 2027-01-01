@@ -106,6 +106,7 @@ const serialSpecs = [
   'src/core/skill-config.spec.mjs',
   'src/cli/plugin/create.spec.mjs',
   'src/core/context-dispatch.integration.spec.mjs',
+  'src/core/sc20-clean-upgrade-recovery.spec.mjs',
 ]
 
 // Non-frontend spec files that interact with DOM globals (window/document).

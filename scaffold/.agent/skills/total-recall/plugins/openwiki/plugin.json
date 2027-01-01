@@ -24,7 +24,8 @@
     "name": "OpenWiki",
     "color": "#b45309",
     "badge": "Knowledge Graph",
-    "font": "newsreader"
+    "font": "newsreader",
+    "logo": "ui/logo.svg"
   },
   "ssss_schemas": {
     "categories": [
@@ -86,6 +87,40 @@
             "type": "boolean",
             "flag": "--json"
           }
+        ],
+        "when_to_use": "Retrieve task-relevant wiki and explicitly linked source evidence with provenance and freshness.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for openwiki context",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present openwiki context <task> --json"
+        ],
+        "next_commands": [
+          "present openwiki status --json"
+        ]
+      },
+      {
+        "name": "home-catalog",
+        "description": "Read bounded title-only index from current registered local workspace; no snippet, raw path or remote selector",
+        "effect": "read",
+        "output": "json",
+        "args": [],
+        "terminal_only": true,
+        "when_to_use": "Read bounded title-only index from current registered local workspace; no snippet, raw path or remote selector.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for openwiki home-catalog",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present openwiki home-catalog --json"
+        ],
+        "next_commands": [
+          "present openwiki status --json"
         ]
       },
       {
@@ -125,6 +160,19 @@
             "type": "boolean",
             "flag": "--json"
           }
+        ],
+        "when_to_use": "Search evidence passages in workspace, registered-vault or mesh documentation hubs.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for openwiki search",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present openwiki search <query> --json"
+        ],
+        "next_commands": [
+          "present openwiki status --json"
         ]
       },
       {
@@ -162,6 +210,19 @@
             "type": "boolean",
             "flag": "--json"
           }
+        ],
+        "when_to_use": "Extract documentation link topology as JSON, Mermaid or DOT.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for openwiki graph",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present openwiki graph --json"
+        ],
+        "next_commands": [
+          "present openwiki status --json"
         ]
       },
       {
@@ -201,6 +262,19 @@
             "type": "boolean",
             "flag": "--json"
           }
+        ],
+        "when_to_use": "Start a background wiki job for the selected registered repository or current workspace; refresh --apply collects it.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for openwiki generate",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": true,
+        "examples": [
+          "present openwiki generate --json"
+        ],
+        "next_commands": [
+          "present openwiki status --json"
         ]
       },
       {
@@ -227,6 +301,19 @@
             "type": "boolean",
             "flag": "--json"
           }
+        ],
+        "when_to_use": "Inspect documentation links and orphaned hubs without rewriting files.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for openwiki lint",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present openwiki lint --json"
+        ],
+        "next_commands": [
+          "present openwiki status --json"
         ]
       },
       {
@@ -241,6 +328,20 @@
             "label": "JSON output",
             "type": "boolean"
           }
+        ],
+        "when_to_use": "Show which OpenWiki subcommands are implemented.",
+        "returns": {
+          "ok": "boolean",
+          "status": "openwiki readiness and capability state",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present openwiki status --json"
+        ],
+        "next_commands": [
+          "present openwiki context --json",
+          "present openwiki home-catalog --json"
         ]
       },
       {
@@ -255,6 +356,19 @@
             "label": "JSON output",
             "type": "boolean"
           }
+        ],
+        "when_to_use": "List indexed OpenWiki hubs and page counts.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for openwiki hubs",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present openwiki hubs --json"
+        ],
+        "next_commands": [
+          "present openwiki status --json"
         ]
       },
       {
@@ -295,6 +409,19 @@
             "label": "JSON output",
             "type": "boolean"
           }
+        ],
+        "when_to_use": "Ingest markdown documentation into the semantic knowledge graph.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for openwiki ingest",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": true,
+        "examples": [
+          "present openwiki ingest <path> --json"
+        ],
+        "next_commands": [
+          "present openwiki status --json"
         ]
       },
       {
@@ -328,6 +455,19 @@
             "label": "JSON output",
             "type": "boolean"
           }
+        ],
+        "when_to_use": "Create missing OpenWiki documentation pages in explicit brain and project directories.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for openwiki bootstrap",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": true,
+        "examples": [
+          "present openwiki bootstrap --brain <brain> --json"
+        ],
+        "next_commands": [
+          "present openwiki status --json"
         ]
       },
       {
@@ -342,6 +482,19 @@
             "label": "JSON output",
             "type": "boolean"
           }
+        ],
+        "when_to_use": "Run HTTP 200 health verification probe.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for openwiki probe",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": false,
+        "examples": [
+          "present openwiki probe --json"
+        ],
+        "next_commands": [
+          "present openwiki status --json"
         ]
       },
       {
@@ -381,6 +534,19 @@
             "label": "JSON output",
             "type": "boolean"
           }
+        ],
+        "when_to_use": "Report which registered projects' OpenWiki pages are stale; --apply collects finished wiki jobs and starts a background Metaharness job per stale wiki (openwiki/ only), never creates a wiki, and skips excluded repositories.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for openwiki refresh",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": true,
+        "examples": [
+          "present openwiki refresh --json"
+        ],
+        "next_commands": [
+          "present openwiki status --json"
         ]
       },
       {
@@ -408,6 +574,19 @@
             "label": "JSON output",
             "type": "boolean"
           }
+        ],
+        "when_to_use": "Weekly run (Sundays at 04:00): collect finished wiki jobs and start new ones for stale wikis across registered repositories.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for openwiki auto-refresh",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": true,
+        "examples": [
+          "present openwiki auto-refresh --json"
+        ],
+        "next_commands": [
+          "present openwiki status --json"
         ]
       },
       {
@@ -440,6 +619,19 @@
             "label": "JSON output",
             "type": "boolean"
           }
+        ],
+        "when_to_use": "Show or set the wiki job timeout; Metaharness chooses the harness and model.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for openwiki config",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": true,
+        "examples": [
+          "present openwiki config --json"
+        ],
+        "next_commands": [
+          "present openwiki status --json"
         ]
       },
       {
@@ -472,6 +664,19 @@
             "label": "JSON output",
             "type": "boolean"
           }
+        ],
+        "when_to_use": "Show or choose the node for the weekly wiki refresh.",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for openwiki schedule",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": true,
+        "examples": [
+          "present openwiki schedule --json"
+        ],
+        "next_commands": [
+          "present openwiki status --json"
         ]
       },
       {
@@ -497,10 +702,24 @@
             "label": "JSON output",
             "type": "boolean"
           }
+        ],
+        "when_to_use": "List, add or remove repositories the wiki refresh and generate never touch (clones, forks, backups).",
+        "returns": {
+          "ok": "boolean",
+          "result": "json payload for openwiki exclude",
+          "meta": "owner, effect, duration_ms, warnings, and next_commands"
+        },
+        "mutates_ssss": true,
+        "examples": [
+          "present openwiki exclude --json"
+        ],
+        "next_commands": [
+          "present openwiki status --json"
         ]
       }
     ]
   },
+  "native_home_reads": [],
   "ui": {
     "home": "panel",
     "design_tokens": "DESIGN.md",
@@ -510,7 +729,13 @@
         "kind": "panel",
         "tag": "openwiki-panel",
         "module": "ui/panel.js",
-        "description": "Workspace wiki atlas"
+        "description": "Workspace wiki atlas",
+        "props": {
+          "host": {
+            "type": "object",
+            "required": true
+          }
+        }
       }
     ]
   },

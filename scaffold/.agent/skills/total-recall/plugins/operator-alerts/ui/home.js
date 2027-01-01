@@ -32,6 +32,47 @@ function timestamp(value) {
   return time;
 }
 
+const NATIVE_STYLE=`
+:host{display:block;container-type:inline-size;overscroll-behavior:contain;background:transparent;color:var(--ph-obj-ink,#473f3b);font:15px/1.45 system-ui,sans-serif}
+:host([data-theme="dark"]){color:var(--ph-obj-ink,#e8e2de)}
+.native {--oa-card:var(--ph-obj-bg,rgba(249,246,242,.86));--oa-line:var(--ph-obj-border,rgba(130,113,105,.23));--oa-muted:var(--ph-muted,var(--ph-obj-muted,#695d56));--oa-accent:#b85b23;--oa-raised:var(--ph-raised,rgba(234,222,209,.58));display:grid;gap:12px;padding:clamp(10px,2.5vw,22px)}
+:host([data-theme="dark"]) .native{--oa-card:var(--ph-obj-bg,rgba(58,56,56,.86));--oa-line:var(--ph-obj-border,rgba(192,181,172,.25));--oa-muted:var(--ph-muted,var(--ph-obj-muted,#c6bcb6));--oa-accent:#f4a66f;--oa-raised:var(--ph-raised,rgba(98,78,68,.4))}
+.native * {box-sizing:border-box;min-width:0}
+.native header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.native h1{font:650 clamp(22px,4vw,30px)/1.15 Georgia,serif;margin:0}
+.native h2{font-size:15px;font-weight:650;margin:0}
+.native p{margin:0;color:var(--oa-muted);overflow-wrap:anywhere}
+.native button{border:1px solid var(--oa-line);border-radius:var(--glass-radius-button,12px);height:44px;width:44px;display:grid;place-items:center;padding:0;font:22px/1 system-ui,sans-serif;color:var(--oa-accent);background:var(--oa-card);cursor:pointer;touch-action:manipulation}
+.native button:disabled{opacity:.5;cursor:not-allowed}
+.native button:focus-visible,.native summary:focus-visible{outline:2px solid var(--oa-accent);outline-offset:2px}
+.native .panel{display:grid;gap:11px;padding:15px;border:1px solid var(--oa-line);border-radius:var(--glass-radius-card,18px);background:var(--oa-card);backdrop-filter:blur(14px);box-shadow:0 5px 18px rgba(98,75,62,.07)}
+.native .alert-summary{grid-template-columns:auto 1fr;align-items:center;gap:15px}
+.native .count{color:var(--oa-accent);font-size:clamp(40px,7vw,60px);font-weight:650;font-variant-numeric:tabular-nums;line-height:1;letter-spacing:-.06em}
+.native .critical{color:var(--oa-accent);font-weight:650}
+.native .summary-body{display:grid;gap:4px}
+.native details summary{min-height:44px;cursor:pointer;padding:9px 0}
+.native .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.native .metric{display:grid;gap:3px;padding:11px;border-radius:var(--glass-radius-button,12px);background:var(--oa-raised)}
+.native .metric output{font-size:24px;font-weight:650;font-variant-numeric:tabular-nums}
+.native .metric small{color:var(--oa-muted)}
+.native .visible-alerts{touch-action:pan-y}
+.native .visible-header{display:flex;align-items:center;justify-content:space-between}
+.native .notice-row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--oa-line);overflow-wrap:anywhere}
+.native .severity{font-size:11px;color:var(--oa-muted);text-transform:capitalize}
+.native .severity.critical{color:var(--oa-accent);font-weight:700}
+@media(prefers-reduced-motion:no-preference){.native button{transition:transform .16s,background-color .16s}.native button:active{transform:scale(.96)}}
+`;
+function nativeEl(tag,props={},...children){
+  const node=document.createElement(tag);
+  for(const [key,value] of Object.entries(props)){
+    if(key==='text')node.textContent=String(value);
+    else if(key.startsWith('aria-')||key==='role')node.setAttribute(key,String(value));
+    else node[key]=value;
+  }
+  for(const child of children)if(child!=null)node.append(child);
+  return node;
+}
+
 export class OperatorAlertsHome extends HTMLElement {
   filter = 'all';
   loading = false;
@@ -42,9 +83,14 @@ export class OperatorAlertsHome extends HTMLElement {
   selectedIncident = null;
   _host = null;
   _unsubTheme = null;
+  _unsubScope = null;
+  _nativeEpoch = 0;
+  _native = null;
+
+  get nativeMode() { return typeof this._host?.onScopeChange === 'function' && !!this._host.scope; }
 
   _applyTheme(theme) {
-    this.setAttribute('data-theme', theme === 'dark' ? 'dark' : 'light');
+    this.setAttribute('data-theme', theme === 'dark' || theme?.darkMode === true ? 'dark' : 'light');
   }
 
   get host() {
@@ -52,7 +98,13 @@ export class OperatorAlertsHome extends HTMLElement {
   }
 
   set host(value) {
+    this._nativeEpoch++;
+    this.loading=false;
+    this.snapshot=null;
+    this._native=null;
+    if (this._unsubScope) { this._unsubScope(); this._unsubScope=null; }
     this._host = value;
+    this.toggleAttribute('data-native',this.nativeMode);
     if (typeof this._unsubTheme === 'function') {
       try { this._unsubTheme(); } catch {}
       this._unsubTheme = null;
@@ -62,9 +114,20 @@ export class OperatorAlertsHome extends HTMLElement {
     if (typeof value?.surface?.onThemeChange === 'function') {
       this._unsubTheme = value.surface.onThemeChange(next => this._applyTheme(next));
     }
+    if(this.nativeMode){
+      clearInterval(this.timer);
+      this._unsubScope=value.onScopeChange(next=>this._nativeScopeChanged(next));
+      this._nativeScopeChanged(value.scope);
+    }
   }
 
   connectedCallback() {
+    if(this.nativeMode){
+      if(!this.shadowRoot)this.attachShadow({mode:'open'});
+      if(!this._unsubScope)this.host=this._host;
+      else this._nativeScopeChanged(this._host.scope);
+      return;
+    }
     if (!this.shadowRoot) {
       this.attachShadow({ mode: 'open' }).innerHTML = `
         <style>
@@ -271,11 +334,103 @@ export class OperatorAlertsHome extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._nativeEpoch++;
+    if(this._unsubScope){this._unsubScope();this._unsubScope=null;}
     if (typeof this._unsubTheme === 'function') {
       try { this._unsubTheme(); } catch {}
       this._unsubTheme = null;
     }
     clearInterval(this.timer);
+  }
+
+  _nativeReady(scope=this._native?.scope) {
+    // The alert store is intentionally global and not partitioned by accounts.
+    // This client guard complements, but cannot replace, server-side admission.
+    const view=scope?.view;
+    return scope?.status==='ready'&&view?.node?.local===true&&view.account==='operator'&&view.workspace?.id==='global'&&!view.profile;
+  }
+
+  _nativeScopeChanged(scope) {
+    this._nativeEpoch++;
+    this._native={scope,summary:null,loading:false,dismissing:false,error:false,message:''};
+    if(!this.shadowRoot)return;
+    this._renderNative();
+    if(this._nativeReady(scope))void this._readNative();
+  }
+
+  async _readNative(){
+    const state=this._native,epoch=this._nativeEpoch;
+    if(!this._nativeReady()||state.loading||state.dismissing)return;
+    if(typeof this.host.alertsSummary!=='function'){state.error=true;this._renderNative();return;}
+    state.loading=true;state.error=false;this._renderNative();
+    try{
+      const summary=await this.host.alertsSummary();
+      if(epoch!==this._nativeEpoch)return;
+      if(summary?.ok!==true||summary.schemaVersion!==1||summary.source!=='local-global-operator'||
+        !['observed','partial','unobserved'].includes(summary.coverage)||
+        ['unreviewed','reviewed','critical','high','info','unknown','displayUnread'].some(k=>!Number.isSafeInteger(summary[k])||summary[k]<0)||
+        !Array.isArray(summary.visible)||summary.visible.length>6||summary.visible.length>summary.displayUnread||
+        summary.visible.some(v=>typeof v.title!=='string'||v.title.length>120||!['critical','high','info'].includes(v.severity))||
+        (summary.visible.length>0?!/^[a-f0-9]{64}$/.test(summary.snapshot||''):summary.snapshot!==null))throw Error('Invalid summary');
+      state.summary=summary;
+    }catch{
+      if(epoch===this._nativeEpoch){state.summary=null;state.error=true;}
+    }finally{
+      if(epoch===this._nativeEpoch){state.loading=false;this._renderNative();}
+    }
+  }
+
+  async _dismissNative(snapshot){
+    const state=this._native,epoch=this._nativeEpoch;
+    if(!this._nativeReady()||state.loading||state.dismissing||!snapshot||state.summary?.snapshot!==snapshot||typeof this.host.alertsDismissVisible!=='function')return;
+    state.dismissing=true;state.message='';this._renderNative();
+    try{
+      const result=await this.host.alertsDismissVisible(snapshot);
+      if(epoch!==this._nativeEpoch)return;
+      if(result?.ok!==true||result.schemaVersion!==1||result.source!=='local-global-operator'||result.dismissedCount!==state.summary.visible.length)throw Error('Dismissal not confirmed');
+      state.summary=null;state.message='Shown notifications dismissed.';
+    }catch{
+      if(epoch===this._nativeEpoch)state.message='Dismissal not confirmed. Refresh to try again.';
+    }finally{
+      if(epoch===this._nativeEpoch){state.dismissing=false;this._renderNative();if(!state.summary)void this._readNative();}
+    }
+  }
+
+  _renderNative(){
+    const state=this._native||{},ready=this._nativeReady(state.scope),s=ready?state.summary:null;
+    const glyph=nativeEl('button',{type:'button',text:'↻',title:'Refresh alerts','aria-label':'Refresh alerts',disabled:!ready||state.loading||state.dismissing,onclick:()=>void this._readNative()});
+    const header=nativeEl('header',{},nativeEl('h1',{text:'Alerts'}),glyph);
+    const metric=(label,value)=>nativeEl('div',{className:'metric'},nativeEl('output',{text:value}),nativeEl('small',{text:label}));
+    let content;
+    if(!ready){
+      content=nativeEl('section',{className:'panel'},nativeEl('p',{role:'status',text:state.scope?.status==='resolving'?'Connecting…':'Operator inbox unavailable in this selection.'}));
+    }else if(!s){
+      content=nativeEl('section',{className:'panel'},nativeEl('p',{role:state.error?'alert':'status',text:state.error?'Could not read alert summary.':state.loading?'Reading…':'No summary data.'}));
+    }else{
+      content=nativeEl('section',{className:'panel alert-summary'},
+        nativeEl('div',{className:'count',text:s.coverage==='unobserved'?'—':s.displayUnread}),
+        nativeEl('div',{className:'summary-body'},nativeEl('h2',{text:s.coverage==='unobserved'?'No recorded incidents':'Notifications'}),
+          s.critical?nativeEl('p',{className:'critical',text:s.critical+' unreviewed critical'}):null,
+          s.coverage==='partial'?nativeEl('p',{text:'Some records could not be counted.'}):null,
+          state.loading?nativeEl('p',{role:'status',text:'Refreshing…'}):null
+        ));
+    }
+    const details=s&&s.coverage!=='unobserved'?nativeEl('details',{className:'panel'},nativeEl('summary',{text:'Breakdown'}),
+      nativeEl('div',{className:'metrics'},metric('Critical',s.critical),metric('High',s.high),metric('Info',s.info),metric('Reviewed',s.reviewed),s.unknown?metric('Unknown',s.unknown):null)):null;
+    const canDismiss=ready&&s?.snapshot&&typeof this.host.alertsDismissVisible==='function'&&!state.loading&&!state.dismissing;
+    const snapshot=s?.snapshot;
+    const visible=s?.visible?.length?nativeEl('section',{className:'panel visible-alerts'},
+      nativeEl('div',{className:'visible-header'},nativeEl('h2',{text:'Latest'}),nativeEl('button',{type:'button',text:'✓',title:'Dismiss shown notifications','aria-label':'Dismiss shown notifications',disabled:!canDismiss,onclick:()=>void this._dismissNative(snapshot)})),
+      ...s.visible.map(v=>nativeEl('div',{className:'notice-row'},nativeEl('span',{className:'severity '+v.severity,text:v.severity}),nativeEl('span',{text:v.title}))),
+      s.displayUnread>s.visible.length?nativeEl('p',{text:(s.displayUnread-s.visible.length)+' more unseen'}):null):null;
+    // Swipe is explicit, bounded to this exact rendered snapshot; vertical scrolling remains natural.
+    if(visible&&canDismiss){
+      let gesture=null;
+      visible.addEventListener('pointerdown',e=>{if(e.pointerType==='touch'&&!e.target.closest('button'))gesture={id:e.pointerId,x:e.clientX,y:e.clientY};});
+      visible.addEventListener('pointercancel',()=>{gesture=null;});
+      visible.addEventListener('pointerup',e=>{const g=gesture;gesture=null;if(g?.id===e.pointerId&&e.clientX-g.x<-90&&Math.abs(e.clientY-g.y)<40){e.preventDefault();void this._dismissNative(snapshot);}});
+    }
+    this.shadowRoot.replaceChildren(nativeEl('style',{text:NATIVE_STYLE}),nativeEl('div',{className:'native'},header,content,visible,details,state.message?nativeEl('p',{role:'status',text:state.message}):null));
   }
 
   element(id) {

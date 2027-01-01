@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "publisher": "iiiii",
-  "updatedAt": "2027-01-01T02:38:42.797Z",
+  "updatedAt": "2027-01-01T18:35:53.509Z",
   "plugins": [
     {
       "id": "auth",
@@ -34,7 +34,7 @@
     {
       "id": "mesh",
       "name": "Headscale",
-      "version": "0.4.1",
+      "version": "0.4.6",
       "description": "Control-server mesh administration, Tailscale SSH, peer node discovery, and unified cross-node VFS.",
       "tier": "core",
       "bundled": true,
@@ -78,7 +78,7 @@
     {
       "id": "code-quality",
       "name": "Code Quality",
-      "version": "0.4.17",
+      "version": "0.4.18",
       "description": "Repository quality status, gate coverage, lint rules, and test compliance reporting.",
       "tier": "core",
       "bundled": true,
@@ -116,7 +116,7 @@
     {
       "id": "git",
       "name": "Git",
-      "version": "2.5.8",
+      "version": "2.5.9",
       "description": "The whole git CLI through Present: sign-in from the auth store, guarded commits and pushes, undo, fleet state, and the intent behind every change.",
       "tier": "core",
       "bundled": true,
@@ -183,7 +183,7 @@
     {
       "id": "project-manager",
       "name": "Project Manager",
-      "version": "0.5.4",
+      "version": "0.5.5",
       "description": "The sanctioned front door for project work: resolve the owning project, track direct or orchestrated work in its five Project Manager documents and Action Log, and verify closure.",
       "tier": "core",
       "bundled": true,
@@ -250,7 +250,7 @@
     {
       "id": "system-curator",
       "name": "System Curator",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "description": "Assistant-Teacher SSSS, Rules, and CLI metadata curator across Present brains and post-preflight receipts.",
       "tier": "core",
       "bundled": true,
@@ -266,6 +266,6 @@
   ],
   "signature": {
     "algorithm": "ed25519",
-    "value": "gUiwR/4Awa5B9UI3fcAeMWlTDtl9h5TVsOuYXzw8NF81Ra/I5lUZs9La1FQnlmcciwfgkrvKUUIS80temXgrAg=="
+    "value": "kgD2mlAPLwiGs4IdzStMKRVY62o9Hk+NAiBz3pUz9Go+BbJmJsCmS/8otHS64Y4YVGe1oxHyeTS5MnHau7jKDA=="
   }
 }

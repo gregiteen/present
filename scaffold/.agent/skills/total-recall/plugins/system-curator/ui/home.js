@@ -63,6 +63,17 @@ button:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
+.setup-banner {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: var(--glass-radius-button, 12px);
+  border: 1px solid var(--ph-obj-border, rgba(123, 65, 125, 0.32));
+  background: var(--ph-obj-bg, rgba(123, 65, 125, 0.08));
+  font-size: 13px;
+}
+.setup-banner code {
+  font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
 pre {
   margin: 12px 0 0;
   padding: 10px;
@@ -142,10 +153,38 @@ class SystemCuratorHome extends HTMLElement {
     this.#cleanup();
   }
 
+  #allowsOperation(command) {
+    const ops = this.#host?.operations;
+    if (!Array.isArray(ops)) return true;
+    return ops.includes(command);
+  }
+
+  #updateProfileBanner(statusPayload) {
+    const banner = this.shadowRoot?.querySelector('#profile-banner');
+    if (!banner) return;
+    const profiles = statusPayload?.profiles || statusPayload?.result?.profiles;
+    if (!profiles) return;
+    const missing = [];
+    if (!profiles.assistant) missing.push('system-curator/assistant');
+    if (!profiles.teacher) missing.push('system-curator/teacher');
+    if (!missing.length) {
+      banner.innerHTML = `<strong>Optional AI Models connected:</strong> Assistant <code>${profiles.assistant}</code> · Teacher <code>${profiles.teacher}</code>.`;
+      return;
+    }
+    const cmds = Array.isArray(profiles.setupCommands) && profiles.setupCommands.length
+      ? profiles.setupCommands.join(' · ')
+      : 'present ai-models profile set system-curator/assistant --primary <provider:model>';
+    banner.innerHTML = `<strong>Offline inspection ready (AI Models optional):</strong> Missing <code>${missing.join(', ')}</code>. Receipts, CLI metadata audits, and deterministic invariant checks run without credentials. Optional setup: <code>${cmds.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code>`;
+  }
+
   async #invoke(command, args, outputEl, buttonEl) {
     const epoch = ++this.#epoch;
     if (!this.#host?.run) {
       outputEl.textContent = 'Host command bridge unavailable.';
+      return;
+    }
+    if (!this.#allowsOperation(command)) {
+      outputEl.textContent = `Operation "${command}" is terminal-only in this read-only Home scope.`;
       return;
     }
     if (buttonEl) buttonEl.disabled = true;
@@ -155,13 +194,14 @@ class SystemCuratorHome extends HTMLElement {
       if (epoch !== this.#epoch || !this.isConnected) return;
       const raw = response?.data ?? response?.output ?? response;
       const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (command === 'status') this.#updateProfileBanner(parsed);
       outputEl.textContent = JSON.stringify(parsed, null, 2);
     } catch (err) {
       if (epoch === this.#epoch && this.isConnected) {
         outputEl.textContent = `Command failed: ${err?.message || 'unavailable'}`;
       }
     } finally {
-      if (buttonEl && this.isConnected) buttonEl.disabled = false;
+      if (buttonEl && this.isConnected && this.#allowsOperation(command)) buttonEl.disabled = false;
     }
   }
 
@@ -176,6 +216,9 @@ class SystemCuratorHome extends HTMLElement {
         </div>
         <button id="btn-status" type="button">Check Status</button>
       </header>
+      <div id="profile-banner" class="setup-banner" role="note">
+        <strong>Offline inspection ready (AI Models optional):</strong> Receipts and CLI metadata audits work with zero inference credentials. Click <strong>Check Status</strong> to inspect configured <code>system-curator/assistant</code> and <code>system-curator/teacher</code> profiles.
+      </div>
       <div class="grid">
         <section class="panel">
           <h2>1. Post-Preflight Receipts</h2>
@@ -202,6 +245,7 @@ class SystemCuratorHome extends HTMLElement {
           <div class="actions">
             <button id="btn-cli-self" type="button">Audit System Curator</button>
             <button id="btn-cli-all" class="secondary" type="button">Audit All Plugins</button>
+            <button id="btn-cli-enrich" class="secondary" type="button">Enrich Defaults (Dry-Run)</button>
           </div>
           <pre id="out-cli" role="status" aria-live="polite">CLI metadata audit not yet run.</pre>
         </section>
@@ -214,7 +258,13 @@ class SystemCuratorHome extends HTMLElement {
 
     const bindBtn = (selector, cmd, args, out) => {
       const btn = root.querySelector(selector);
-      btn?.addEventListener('click', () => this.#invoke(cmd, args, out, btn));
+      if (!btn) return;
+      if (!this.#allowsOperation(cmd)) {
+        btn.disabled = true;
+        btn.title = `Run "present system-curator ${cmd}" in terminal (write operations disabled in read-only Home scope)`;
+        return;
+      }
+      btn.addEventListener('click', () => this.#invoke(cmd, args, out, btn));
     };
 
     bindBtn('#btn-status', 'status', [], outReceipts);
@@ -225,6 +275,7 @@ class SystemCuratorHome extends HTMLElement {
     bindBtn('#btn-undo', 'undo', ['--latest'], outCuration);
     bindBtn('#btn-cli-self', 'cli-audit', ['--plugin', ID], outCli);
     bindBtn('#btn-cli-all', 'cli-audit', ['--all'], outCli);
+    bindBtn('#btn-cli-enrich', 'cli-enrich', ['--defaults', '--dry-run'], outCli);
   }
 }
 

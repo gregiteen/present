@@ -288,6 +288,10 @@ export default async function init(args) {
   // Required owner plugins provision their managed payloads before projection.
   const managedSkills = new Set();
   if (!opts.dryRun) {
+    if (!process.env._TR_TEST_AGENT_DIR) {
+      const { ensurePrivatePresentDir } = await import('../core/cli-return-context.mjs');
+      ensurePrivatePresentDir(os.homedir());
+    }
     const { ensureRequiredPlugins } = await import('../core/required-plugins.mjs');
     const { installations } = ensureRequiredPlugins(brainDir);
     for (const report of Object.values(installations)) {

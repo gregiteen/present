@@ -133,6 +133,7 @@ export function createClient({ fetchImpl = globalThis.fetch } = {}) {
     inferRulePlacement,
     triageSsssDailyNodes,
     auditCliManifestMetadata,
+    enrichCliManifestMetadata,
     wrapCliReturnEnvelope,
     buildCuratorDossier,
     gradeCuratorDossier,
@@ -486,6 +487,121 @@ export function triageSsssDailyNodes(nodes = [], { nowMs = Date.now(), windowHou
   };
 }
 
+const SAFE_RETURN_KEY_RE = /^[a-z][a-z0-9_-]{0,63}$/;
+
+function sanitizeReturnsObject(rawReturns, cliCmd, sub) {
+  if (rawReturns && typeof rawReturns === 'object' && !Array.isArray(rawReturns)) {
+    const entries = [];
+    for (const [rawKey, val] of Object.entries(rawReturns)) {
+      const cleanKey = String(rawKey)
+        .replace(/^_+/, '')
+        .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+        .toLowerCase();
+      if (SAFE_RETURN_KEY_RE.test(cleanKey)) {
+        entries.push([cleanKey, typeof val === 'string' && val.trim() ? val.trim() : String(val)]);
+      }
+    }
+    if (entries.length > 0) return Object.fromEntries(entries);
+  }
+  if (sub?.output === 'text') {
+    return { output: `text output for ${cliCmd} ${sub?.name || 'command'}` };
+  }
+  return {
+    ok: 'boolean',
+    ...(sub?.name === 'status'
+      ? { status: `${cliCmd} readiness and capability state` }
+      : { result: `${sub?.output || 'json'} payload for ${cliCmd} ${sub?.name || 'command'}` }),
+    meta: 'owner, effect, duration_ms, warnings, and next_commands',
+  };
+}
+
+function buildSubcommandExample(cliCmd, sub) {
+  const reqArgs = (Array.isArray(sub?.args) ? sub.args : [])
+    .filter((a) => a && a.required === true && !a.secret)
+    .map((a) => {
+      const placeholder = `<${String(a.name || 'value').replace(/[^a-zA-Z0-9_-]/g, '') || 'value'}>`;
+      if (typeof a.flag === 'string' && a.flag.trim()) {
+        return a.type === 'boolean' ? a.flag.trim() : `${a.flag.trim()} ${placeholder}`;
+      }
+      return placeholder;
+    });
+  const suffix = sub?.output === 'text' ? '' : ' --json';
+  const argPart = reqArgs.length ? ` ${reqArgs.join(' ')}` : '';
+  return `present ${cliCmd} ${sub.name}${argPart}${suffix}`;
+}
+
+function buildNextCommands(cliCmd, sub, allSubcommands = []) {
+  const siblings = allSubcommands.filter(
+    (s) => s && typeof s.name === 'string' && s.name !== sub.name && !['on', 'off'].includes(s.name) && !s.hidden,
+  );
+  const fmt = (target) => `present ${cliCmd} ${target.name}${target.output === 'text' ? '' : ' --json'}`;
+
+  if (sub.name === 'status') {
+    const readPeers = siblings.filter((s) => (s.effect || 'read') === 'read').slice(0, 2);
+    if (readPeers.length > 0) return readPeers.map(fmt);
+    if (siblings.length > 0) return [fmt(siblings[0])];
+    return [`present ${cliCmd} --help`];
+  }
+
+  const verifyPeer = siblings.find((s) =>
+    ['status', 'verify', 'report', 'list', 'show', 'check'].includes(s.name) && (s.effect || 'read') === 'read',
+  );
+  if (verifyPeer) return [fmt(verifyPeer)];
+  return [`present ${cliCmd} --help`];
+}
+
+function proposeSubcommandMetadata(manifest, sub, allSubcommands) {
+  const pluginId = manifest?.id || 'unknown';
+  const cliCmd = manifest?.cli?.command || pluginId;
+  const effect = sub?.effect || 'read';
+
+  const whenToUse =
+    typeof sub?.when_to_use === 'string' && sub.when_to_use.trim()
+      ? sub.when_to_use.trim()
+      : (typeof sub?.description === 'string' && sub.description.trim()
+          ? `${sub.description.trim().replace(/[.]+$/, '')}.`
+          : `Run ${cliCmd} ${sub?.name || 'command'} when this operation is needed.`);
+
+  const mutatesSsss =
+    typeof sub?.mutates_ssss === 'boolean'
+      ? sub.mutates_ssss
+      : (Array.isArray(sub?.mutates_ssss) ? sub.mutates_ssss.length > 0 : effect !== 'read');
+
+  const returns = sanitizeReturnsObject(sub?.returns, cliCmd, sub);
+
+  const examples =
+    Array.isArray(sub?.examples) && sub.examples.length > 0 && sub.examples.every((e) => typeof e === 'string' && e.trim())
+      ? sub.examples
+      : [buildSubcommandExample(cliCmd, sub)];
+
+  const nextCommands =
+    Array.isArray(sub?.next_commands) && sub.next_commands.length > 0 && sub.next_commands.every((e) => typeof e === 'string' && e.trim())
+      ? sub.next_commands
+      : buildNextCommands(cliCmd, sub, allSubcommands);
+
+  return {
+    when_to_use: whenToUse,
+    returns,
+    mutates_ssss: mutatesSsss,
+    examples,
+    next_commands: nextCommands,
+  };
+}
+
+function isFieldValidOnSubcommand(sub, field) {
+  const val = sub?.[field];
+  if (field === 'mutates_ssss') return typeof val === 'boolean';
+  if (field === 'returns') {
+    if (!val || typeof val !== 'object' || Array.isArray(val)) return false;
+    const keys = Object.keys(val);
+    return keys.length > 0 && keys.every((k) => SAFE_RETURN_KEY_RE.test(k));
+  }
+  if (field === 'examples' || field === 'next_commands') {
+    return Array.isArray(val) && val.length > 0 && val.every((x) => typeof x === 'string' && x.trim().length > 0);
+  }
+  return typeof val === 'string' && val.trim().length > 0;
+}
+
 export function auditCliManifestMetadata(manifest = {}) {
   const pluginId = manifest?.id || 'unknown';
   const subcommands = Array.isArray(manifest?.cli?.subcommands) ? manifest.cli.subcommands : [];
@@ -494,35 +610,18 @@ export function auditCliManifestMetadata(manifest = {}) {
 
   for (const sub of subcommands) {
     if (!sub || typeof sub.name !== 'string') continue;
-    const missing = ENRICHED_CLI_METADATA_FIELDS.filter((field) => {
-      const val = sub[field];
-      if (field === 'mutates_ssss') return !Array.isArray(val);
-      if (Array.isArray(val)) return val.length === 0;
-      if (val && typeof val === 'object') return Object.keys(val).length === 0;
-      return typeof val !== 'string' || !val.trim();
-    });
+    const missing = ENRICHED_CLI_METADATA_FIELDS.filter((field) => !isFieldValidOnSubcommand(sub, field));
 
     if (missing.length === 0) {
       fullyEnriched++;
       continue;
     }
 
-    const effect = sub.effect || 'read';
     findings.push({
       subcommand: sub.name,
-      effect,
+      effect: sub.effect || 'read',
       missing,
-      proposedPatch: {
-        when_to_use: sub.when_to_use || sub.description || `Run ${pluginId} ${sub.name} when this operation is needed.`,
-        returns: sub.returns || {
-          ok: 'boolean',
-          data: `${sub.output || 'json'} payload for ${pluginId} ${sub.name}`,
-          _meta: 'owner, effect, ssss_revision, warnings, and next_commands',
-        },
-        mutates_ssss: sub.mutates_ssss || (effect === 'read' ? [] : [`${pluginId}:state`]),
-        examples: sub.examples || [`present ${manifest?.cli?.command || pluginId} ${sub.name} --json`],
-        next_commands: sub.next_commands || [`present ${manifest?.cli?.command || pluginId} status --json`],
-      },
+      proposedPatch: proposeSubcommandMetadata(manifest, sub, subcommands),
     });
   }
 
@@ -532,6 +631,34 @@ export function auditCliManifestMetadata(manifest = {}) {
     fullyEnriched,
     coverageRatio: subcommands.length ? Number((fullyEnriched / subcommands.length).toFixed(3)) : 1,
     findings,
+  };
+}
+
+export function enrichCliManifestMetadata(manifest = {}) {
+  const cloned = JSON.parse(JSON.stringify(manifest || {}));
+  const subcommands = Array.isArray(cloned?.cli?.subcommands) ? cloned.cli.subcommands : [];
+  let enrichedSubcommands = 0;
+
+  for (let i = 0; i < subcommands.length; i++) {
+    const sub = subcommands[i];
+    if (!sub || typeof sub.name !== 'string') continue;
+    const missing = ENRICHED_CLI_METADATA_FIELDS.filter((field) => !isFieldValidOnSubcommand(sub, field));
+    if (missing.length === 0) continue;
+
+    const patch = proposeSubcommandMetadata(cloned, sub, subcommands);
+    subcommands[i] = {
+      ...sub,
+      ...patch,
+    };
+    enrichedSubcommands++;
+  }
+
+  return {
+    pluginId: cloned?.id || 'unknown',
+    changed: enrichedSubcommands > 0,
+    enrichedSubcommands,
+    totalSubcommands: subcommands.length,
+    manifest: cloned,
   };
 }
 

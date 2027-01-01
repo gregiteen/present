@@ -8,8 +8,8 @@ timestamp: "2027-01-01T02:00:00Z"
 intents: [audit plugin cli metadata, inspect cli return contracts, enrich command discovery metadata]
 surfaces: [page]
 panel: home
-operations: [cli-audit]
-data: ["cli-audit:/pluginsAudited", "cli-audit:/fullyEnrichedPlugins"]
+operations: [cli-audit, cli-enrich]
+data: ["cli-audit:/pluginsAudited", "cli-audit:/fullyEnrichedPlugins", "cli-enrich:/pluginsEnriched"]
 ---
 
 <section data-design-component="cli-metadata-matrix">

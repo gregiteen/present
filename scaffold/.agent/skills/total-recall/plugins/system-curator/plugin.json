@@ -2,7 +2,7 @@
   "$schema": "https://github.com/gregiteen/present/blob/main/metadata.plugin.schema.json",
   "id": "system-curator",
   "name": "System Curator",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Assistant-Teacher SSSS, Rules, and CLI metadata curator across Present brains and post-preflight receipts.",
   "license": "MIT",
   "distribution": {
@@ -56,9 +56,9 @@
           "implemented": "string[]",
           "profiles": "object",
           "ledger": "object",
-          "_meta": "Rich return contract with owner, effect, duration_ms, warnings, and next_commands"
+          "meta": "Rich return contract with owner, effect, duration_ms, warnings, and next_commands"
         },
-        "mutates_ssss": [],
+        "mutates_ssss": false,
         "examples": [
           "present system-curator status --json"
         ],
@@ -75,12 +75,12 @@
         "output": "json",
         "when_to_use": "Run after preflight or during daily diagnostics to find which repositories or global capsules exceeded token budgets.",
         "returns": {
-          "receiptCount": "number",
-          "dirtyBrains": "object[]",
-          "recentReceipts": "object[]",
-          "_meta": "Rich return contract"
+          "receipt_count": "number",
+          "dirty_brains": "object[]",
+          "recent_receipts": "object[]",
+          "meta": "Rich return contract"
         },
-        "mutates_ssss": [],
+        "mutates_ssss": false,
         "examples": [
           "present system-curator receipts --limit 10 --json"
         ],
@@ -105,15 +105,13 @@
         "timeout_ms": 180000,
         "when_to_use": "Pre-curate active SSSS rules, duplicate clusters, SSSS daily discussions, and CLI manifests into a compact dossier for Frontier Teacher review.",
         "returns": {
-          "dossierId": "string",
-          "shortCircuited": "boolean",
+          "dossier_id": "string",
+          "short_circuited": "boolean",
           "metrics": "object",
-          "topProposals": "object[]",
-          "_meta": "Rich return contract"
+          "top_proposals": "object[]",
+          "meta": "Rich return contract"
         },
-        "mutates_ssss": [
-          "system-curator:dossiers"
-        ],
+        "mutates_ssss": true,
         "examples": [
           "present system-curator scan --global --json",
           "present system-curator scan --repo . --json"
@@ -153,17 +151,14 @@
         "timeout_ms": 240000,
         "when_to_use": "Grade an Assistant Curation Dossier with the Frontier Teacher model and deterministic negation/identifier invariant checks to produce a verified sort plan and ASD-STE100 concise rules.",
         "returns": {
-          "gradeId": "string",
+          "grade_id": "string",
           "applied": "boolean",
-          "teacherModelUsed": "string",
+          "teacher_model_used": "string",
           "summary": "object",
-          "sortPlanPath": "string",
-          "_meta": "Rich return contract"
+          "sort_plan_path": "string",
+          "meta": "Rich return contract"
         },
-        "mutates_ssss": [
-          "system-curator:grades",
-          "ssss:vault:concise-reviews"
-        ],
+        "mutates_ssss": true,
         "examples": [
           "present system-curator grade --dry-run --json",
           "present system-curator grade --dossier latest --deterministic --json"
@@ -210,17 +205,18 @@
         "output": "json",
         "when_to_use": "Inspect one plugin or all installed plugins for missing when_to_use, returns, mutates_ssss, examples, and next_commands metadata.",
         "returns": {
-          "pluginsAudited": "number",
-          "fullyEnrichedPlugins": "number",
+          "plugins_audited": "number",
+          "fully_enriched_plugins": "number",
           "reports": "object[]",
-          "_meta": "Rich return contract"
+          "meta": "Rich return contract"
         },
-        "mutates_ssss": [],
+        "mutates_ssss": false,
         "examples": [
           "present system-curator cli-audit --plugin system-curator --json",
           "present system-curator cli-audit --all --json"
         ],
         "next_commands": [
+          "present system-curator cli-enrich --defaults --dry-run --json",
           "present plugin-manager refresh"
         ],
         "args": [
@@ -241,6 +237,67 @@
         ]
       },
       {
+        "name": "cli-enrich",
+        "description": "Enrich plugin.json subcommands with Core-aligned when_to_use, safe-token returns, boolean mutates_ssss, examples, and next_commands (--dry-run default; --apply snapshots)",
+        "effect": "write",
+        "output": "json",
+        "when_to_use": "Preview or apply Core cli-return-context aligned subcommand metadata across one plugin, the 20 bundled defaults, or all clean installed plugin checkouts.",
+        "returns": {
+          "applied": "boolean",
+          "plugins_inspected": "number",
+          "plugins_enriched": "number",
+          "transaction_id": "string",
+          "results": "object[]",
+          "meta": "Rich return contract"
+        },
+        "mutates_ssss": true,
+        "examples": [
+          "present system-curator cli-enrich --defaults --dry-run --json",
+          "present system-curator cli-enrich --plugin design --apply --json"
+        ],
+        "next_commands": [
+          "present system-curator cli-audit --all --json",
+          "present plugin-manager refresh"
+        ],
+        "args": [
+          {
+            "name": "plugin",
+            "flag": "--plugin",
+            "type": "string",
+            "required": false,
+            "label": "Target installed plugin ID"
+          },
+          {
+            "name": "defaults",
+            "flag": "--defaults",
+            "type": "boolean",
+            "required": false,
+            "label": "Target the 20 bundled DEFAULT_PLUGIN_IDS"
+          },
+          {
+            "name": "all",
+            "flag": "--all",
+            "type": "boolean",
+            "required": false,
+            "label": "Target all installed plugins"
+          },
+          {
+            "name": "dryRun",
+            "flag": "--dry-run",
+            "type": "boolean",
+            "required": false,
+            "label": "Preview manifest metadata patches without writing files"
+          },
+          {
+            "name": "apply",
+            "flag": "--apply",
+            "type": "boolean",
+            "required": false,
+            "label": "Snapshot original plugin.json files and write enriched manifests on clean checkouts"
+          }
+        ]
+      },
+      {
         "name": "daily",
         "description": "Execute the diff-gated post-preflight and SSSS daily discussion Assistant-Teacher curation sweep",
         "effect": "write",
@@ -248,16 +305,13 @@
         "timeout_ms": 300000,
         "when_to_use": "Run via scheduled Present Automations on the Cloud node or on demand after preflight to curate changed SSSS vaults and rules.",
         "returns": {
-          "shortCircuited": "boolean",
-          "dossierId": "string",
-          "gradeId": "string",
+          "short_circuited": "boolean",
+          "dossier_id": "string",
+          "grade_id": "string",
           "summary": "object",
-          "_meta": "Rich return contract"
+          "meta": "Rich return contract"
         },
-        "mutates_ssss": [
-          "system-curator:dossiers",
-          "system-curator:grades"
-        ],
+        "mutates_ssss": true,
         "examples": [
           "present system-curator daily --dry-run --json"
         ],
@@ -283,19 +337,17 @@
       },
       {
         "name": "undo",
-        "description": "Transactionally restore prior vault rule files from a saved System Curator snapshot",
+        "description": "Transactionally restore prior vault rule files or plugin manifests from a saved System Curator snapshot",
         "effect": "write",
         "output": "json",
-        "when_to_use": "Roll back an applied System Curator transaction by transaction ID or --latest.",
+        "when_to_use": "Roll back an applied System Curator rule or CLI-enrichment transaction by transaction ID or --latest.",
         "returns": {
           "restored": "boolean",
-          "transactionId": "string",
-          "restoredFilesCount": "number",
-          "_meta": "Rich return contract"
+          "transaction_id": "string",
+          "restored_files_count": "number",
+          "meta": "Rich return contract"
         },
-        "mutates_ssss": [
-          "ssss:vault:restore"
-        ],
+        "mutates_ssss": true,
         "examples": [
           "present system-curator undo --latest --json"
         ],
@@ -346,6 +398,7 @@
       "inferRulePlacement",
       "triageSsssDailyNodes",
       "auditCliManifestMetadata",
+      "enrichCliManifestMetadata",
       "wrapCliReturnEnvelope",
       "buildCuratorDossier",
       "gradeCuratorDossier"

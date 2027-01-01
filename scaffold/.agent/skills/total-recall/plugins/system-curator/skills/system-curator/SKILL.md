@@ -1,10 +1,10 @@
 ---
 name: system-curator
 description: "Assistant-Teacher SSSS, Rules, and CLI metadata curator across Present brains and post-preflight receipts."
-version: "0.1.0"
+version: "0.1.1"
 repo_scoped: false
 metadata:
-  version: "0.1.0"
+  version: "0.1.1"
 ---
 
 # System Curator (`present system-curator`)
@@ -33,7 +33,7 @@ Operate the two-tier **Assistant–Teacher** curation loop across Present brains
 
 ## Enriched CLI Metadata & `_meta` Return Envelope Contract
 
-Every plugin subcommand should declare `when_to_use`, `returns`, `mutates_ssss`, `examples`, and `next_commands` in `plugin.json`, and return a standardized `_meta` block (`owner`, `command`, `effect`, `duration_ms`, `ssss_revision`, `receipt_sha256`, `warnings`, `returns_contract`, `next_commands`) in `--json` output.
+Every plugin subcommand should declare Core `cli-return-context.mjs`-compatible metadata in `plugin.json`—`when_to_use` (`string`), `returns` (`object` with lowercase `safeToken` keys matching `/^[a-z][a-z0-9_-]{0,63}$/`), `mutates_ssss` (`boolean`), `examples` (`string[]`), and `next_commands` (`string[]`)—and return a standardized `_meta` block (`owner`, `command`, `effect`, `duration_ms`, `ssss_revision`, `receipt_sha256`, `warnings`, `returns_contract`, `next_commands`) in `--json` output.
 
 ## Commands
 
@@ -42,8 +42,9 @@ Every plugin subcommand should declare `when_to_use`, `returns`, `mutates_ssss`,
 - `present system-curator scan [--global | --repo PATH_OR_NAME] [--force] [--json]` — run the Assistant pre-curation pass and save a structured Curation Dossier.
 - `present system-curator grade [--dossier ID|latest] [--dry-run] [--apply] [--deterministic] [--json]` — run the Frontier Teacher grader and deterministic invariant verifier; stage `sort.tsv` and `wording.json`, or snapshot and apply concise wordings with `--apply`.
 - `present system-curator cli-audit [--plugin ID | --all] [--json]` — audit installed plugin manifests for enriched CLI command metadata and return-contract coverage.
+- `present system-curator cli-enrich [--plugin ID | --defaults | --all] [--dry-run] [--apply] [--json]` — preview or transactionally snapshot and enrich `plugin.json` subcommand metadata (`when_to_use`, `returns`, boolean `mutates_ssss`, `examples`, `next_commands`) on clean checkouts.
 - `present system-curator daily [--dry-run] [--force] [--json]` — run the scheduled diff-gated post-preflight and SSSS daily discussion sweep.
-- `present system-curator undo [--latest | --tx ID] [--json]` — transactionally restore SSSS vault files from a System Curator snapshot.
+- `present system-curator undo [--latest | --tx ID] [--json]` — transactionally restore SSSS vault files or plugin manifests from a System Curator snapshot.
 
 ## Default installation
 

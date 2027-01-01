@@ -16,24 +16,47 @@ import {
   buildCuratorDossier,
   buildTeacherGradingPrompt,
   computeConciseSourceHash,
+  enrichCliManifestMetadata,
   gradeCuratorDossier,
   wrapCliReturnEnvelope,
 } from './capability/index.mjs';
 
 const PLUGIN_ID = 'system-curator';
-const VERSION = '0.1.0';
+const VERSION = '0.1.1';
 const RULE_CATEGORY_SET = new Set(RULE_CATEGORIES);
+const BUNDLED_DEFAULT_PLUGIN_IDS = Object.freeze([
+  'auth', 'ssss', 'mesh', 'openwiki', 'composable-cli', 'meta-harness',
+  'code-quality', 'security', 'embeddings', 'git', 'automations', 'operator-alerts', 'skill-manager', 'storage',
+  'project-manager', 'plugin-manager', 'wifi', 'creative-search', 'decision', 'system-curator',
+]);
 
 function sha256(text) {
   return crypto.createHash('sha256').update(String(text || '')).digest('hex');
 }
 
+function resolvedAgentDir() {
+  const override = process.env._TR_TEST_AGENT_DIR || process.env.AGENT_DIR;
+  return override && override.trim() ? path.resolve(override.trim()) : path.join(os.homedir(), '.agent');
+}
+
 function globalBrainDir() {
-  return path.join(os.homedir(), '.agent', 'skills', 'total-recall');
+  const brainOverride = process.env._TR_TEST_BRAIN_DIR || process.env.TR_SECRETS_BRAIN;
+  if (brainOverride && brainOverride.trim()) return path.resolve(brainOverride.trim());
+  return path.join(resolvedAgentDir(), 'skills', 'total-recall');
 }
 
 function preflightReceiptDir() {
-  return path.join(os.homedir(), '.agent', 'tr-preflight');
+  const receiptOverride = process.env.TR_PREFLIGHT_RECEIPT_DIR;
+  if (receiptOverride && receiptOverride.trim()) return path.resolve(receiptOverride.trim());
+  return path.join(resolvedAgentDir(), 'tr-preflight');
+}
+
+function invokePresentCli(subArgs, options = {}) {
+  const bin = process.env.TOTAL_RECALL_BIN;
+  if (bin && fs.existsSync(bin)) {
+    return execFileSync(process.execPath, [bin, ...subArgs], { env: process.env, ...options });
+  }
+  return execFileSync('present', subArgs, { env: process.env, ...options });
 }
 
 function curatorStoreDir(brainDir = globalBrainDir()) {
@@ -42,56 +65,84 @@ function curatorStoreDir(brainDir = globalBrainDir()) {
   return dir;
 }
 
-function parseFrontmatterDoc(raw = '', fallbackSlug = '') {
-  const match = String(raw || '').match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+function parseYamlScalarValue(rawVal) {
+  const trimmed = String(rawVal ?? '').trim();
+  if (!trimmed || trimmed === 'null' || trimmed === '~') return null;
+  if (trimmed === 'true') return true;
+  if (trimmed === 'false') return false;
+  if (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) {
+    try {
+      return JSON.parse(trimmed);
+    } catch {
+      return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+    }
+  }
+  if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) {
+    return trimmed.slice(1, -1).replace(/''/g, "'");
+  }
+  return trimmed;
+}
+
+function parseYamlArrayField(block, key) {
+  const inline = block.match(new RegExp(`^${key}\\s*:\\s*\\[([^\\]]*)\\]`, 'm'));
+  if (inline) {
+    if (!inline[1].trim()) return [];
+    return inline[1]
+      .split(',')
+      .map((s) => parseYamlScalarValue(s))
+      .filter((v) => v !== null && v !== undefined && String(v).trim() !== '');
+  }
+  const multiline = block.match(new RegExp(`^${key}\\s*:\\s*\\r?\\n((?:[ \\t]+-\\s*.+\\r?\\n?)*)`, 'm'));
+  if (multiline) {
+    const out = [];
+    for (const line of multiline[1].split(/\r?\n/)) {
+      const item = line.match(/^\s*-\s*(.+)$/);
+      if (!item) continue;
+      const val = parseYamlScalarValue(item[1]);
+      if (val !== null && val !== undefined && String(val).trim() !== '') out.push(String(val));
+    }
+    return out;
+  }
+  return undefined;
+}
+
+export function parseFrontmatterDoc(raw = '', fallbackSlug = '') {
+  const normalized = String(raw || '').replace(/^\uFEFF/, '');
+  const match = normalized.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/);
   if (!match) {
-    return { frontmatterRaw: '', meta: { slug: fallbackSlug, status: 'active' }, body: String(raw || '').trim() };
+    return { frontmatterRaw: '', meta: { slug: fallbackSlug, status: 'active' }, body: normalized.trim() };
   }
   const block = match[1];
   const body = match[2].trim();
   const scalar = (key) => {
-    const m = block.match(new RegExp(`^${key}\\s*:\\s*["']?([^"'\\r\\n]+)["']?`, 'm'));
-    return m?.[1]?.trim() ?? null;
+    const m = block.match(new RegExp(`^${key}\\s*:\\s*(.*)$`, 'm'));
+    if (!m) return undefined;
+    const rawVal = m[1].trim();
+    // Skip block/object headers where value is on indented child lines
+    if (!rawVal) return undefined;
+    return parseYamlScalarValue(rawVal);
   };
-  const tags = [];
-  const tagsBlock = block.match(/^tags\s*:\s*\r?\n((?:[ \t]+-\s*.+\r?\n?)*)/m);
-  if (tagsBlock) {
-    for (const line of tagsBlock[1].split(/\r?\n/)) {
-      const item = line.match(/^\s*-\s*["']?([^"'\r\n]+)["']?/);
-      if (item?.[1]?.trim()) tags.push(item[1].trim());
-    }
-  }
-  const immutable = /^immutable\s*:\s*true\b/m.test(block);
-  const supersededByRaw = scalar('superseded_by');
-  const superseded_by = supersededByRaw && supersededByRaw !== 'null' ? supersededByRaw : null;
-  const routesToSkillsMatch = block.match(/^routes_to_skills\s*:\s*\[([^\]]*)\]/m);
-  const routesToSkills = [];
-  if (routesToSkillsMatch) {
-    routesToSkills.push(
-      ...routesToSkillsMatch[1].split(',').map((s) => s.trim().replace(/^["']|["']$/g, '')).filter(Boolean),
-    );
-  } else {
-    const routesList = block.match(/^routes_to_skills\s*:\s*\r?\n((?:[ \t]+-\s*.+\r?\n?)*)/m);
-    if (routesList) {
-      for (const line of routesList[1].split(/\r?\n/)) {
-        const item = line.match(/^\s*-\s*["']?([^"'\r\n]+)["']?/);
-        if (item?.[1]?.trim()) routesToSkills.push(item[1].trim());
-      }
-    }
-  }
+
+  const tags = parseYamlArrayField(block, 'tags') ?? parseYamlArrayField(block, 'use_cases') ?? [];
+  const routesToSkills = parseYamlArrayField(block, 'routes_to_skills') ?? [];
+  const rawImmutable = scalar('immutable');
+  const immutable = typeof rawImmutable === 'boolean' ? rawImmutable : undefined;
+  const rawSuperseded = scalar('superseded_by');
+  const superseded_by = rawSuperseded === undefined ? undefined : (rawSuperseded || null);
 
   return {
     frontmatterRaw: block,
     meta: {
       slug: scalar('slug') || fallbackSlug,
-      category: scalar('category'),
-      title: scalar('title') || fallbackSlug,
+      category: scalar('category') || undefined,
+      title: scalar('title') ?? undefined,
       status: scalar('status') || 'active',
-      updated_at: scalar('updated') || scalar('timestamp'),
-      expires_at: scalar('expires_at'),
-      priority: scalar('priority'),
-      project: scalar('project'),
-      modality: scalar('modality') || 'descriptive',
+      updated_at: scalar('updated') || scalar('timestamp') || undefined,
+      expires_at: scalar('expires_at') ?? undefined,
+      priority: scalar('priority') ?? undefined,
+      project: scalar('project') ?? undefined,
+      content: scalar('content') ?? undefined,
+      modality: scalar('modality') || undefined,
       immutable,
       superseded_by,
       tags,
@@ -132,6 +183,7 @@ function loadVaultDocuments(brainDir, layer = 'global') {
         expires_at: parsed.meta.expires_at,
         priority: parsed.meta.priority,
         project: parsed.meta.project,
+        content: parsed.meta.content,
         modality: parsed.meta.modality,
         immutable: parsed.meta.immutable,
         superseded_by: parsed.meta.superseded_by,
@@ -223,7 +275,7 @@ function readPreflightReceipts(limit = 15) {
 
 function readSavedAiProfiles() {
   try {
-    const raw = execFileSync('present', ['ai-models', 'profile', 'list'], {
+    const raw = invokePresentCli(['ai-models', 'profile', 'list'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 12000,
@@ -252,7 +304,7 @@ function invokeTeacherModel(proposals) {
   };
   fs.writeFileSync(reqPath, JSON.stringify(payload, null, 2));
   try {
-    const out = execFileSync('present', ['ai-models', 'infer', '--input', reqPath, '--json'], {
+    const out = invokePresentCli(['ai-models', 'infer', '--input', reqPath, '--json'], {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 95000,
@@ -290,10 +342,13 @@ function resolveTargetBrain(values) {
   if (fs.existsSync(directBrain)) {
     return { scope: path.basename(candidate), brainDir: directBrain, rootDir: candidate };
   }
-  const namedRepo = path.join(os.homedir(), 'github', values.repo);
-  const namedBrain = path.join(namedRepo, '.agent', 'skills', 'total-recall');
-  if (fs.existsSync(namedBrain)) {
-    return { scope: path.basename(namedRepo), brainDir: namedBrain, rootDir: namedRepo };
+  const homeRoot = path.dirname(resolvedAgentDir());
+  for (const base of [path.join(homeRoot, 'github'), path.join(os.homedir(), 'github')]) {
+    const namedRepo = path.join(base, values.repo);
+    const namedBrain = path.join(namedRepo, '.agent', 'skills', 'total-recall');
+    if (fs.existsSync(namedBrain)) {
+      return { scope: path.basename(namedRepo), brainDir: namedBrain, rootDir: namedRepo };
+    }
   }
   throw new Error(`No registered SSSS/Present brain found for "${values.repo}"`);
 }
@@ -356,21 +411,31 @@ async function cmdStatus(args, startedAtMs) {
   const profiles = readSavedAiProfiles();
   const receipts = readPreflightReceipts(5);
   const warnings = [];
-  if (!profiles.assistant) warnings.push('AI Models profile system-curator/assistant is not configured');
-  if (!profiles.teacher) warnings.push('AI Models profile system-curator/teacher is not configured');
+  const setupCommands = [];
+  if (!profiles.assistant) {
+    warnings.push('AI Models profile system-curator/assistant is not configured (deterministic Assistant clustering active)');
+    setupCommands.push('present ai-models profile set system-curator/assistant --primary <provider:model>');
+  }
+  if (!profiles.teacher) {
+    warnings.push('AI Models profile system-curator/teacher is not configured (deterministic invariant verifier active)');
+    setupCommands.push('present ai-models profile set system-curator/teacher --primary <provider:model>');
+  }
 
-  const implemented = ['status', 'receipts', 'scan', 'grade', 'cli-audit', 'daily', 'undo'];
+  const implemented = ['status', 'receipts', 'scan', 'grade', 'cli-audit', 'cli-enrich', 'daily', 'undo'];
   const envelope = wrapCliReturnEnvelope(
     {
       version: VERSION,
       implemented,
       profiles: {
+        optional: true,
         assistant: profiles.assistant
           ? `${profiles.assistant.primary.provider}:${profiles.assistant.primary.model}`
           : null,
         teacher: profiles.teacher
           ? `${profiles.teacher.primary.provider}:${profiles.teacher.primary.model}`
           : null,
+        offlineCapabilities: ['status', 'receipts', 'cli-audit', 'scan', 'grade --deterministic', 'undo'],
+        setupCommands,
       },
       ledger: {
         latestDossierId: ledger.latestDossierId,
@@ -385,17 +450,24 @@ async function cmdStatus(args, startedAtMs) {
       startedAtMs,
       warnings,
       returnsContract: { implemented: 'string[]', profiles: 'object', ledger: 'object' },
-      nextCommands: ['present system-curator scan --global --json'],
+      nextCommands: setupCommands.length
+        ? ['present system-curator receipts --json', ...setupCommands]
+        : ['present system-curator scan --global --json'],
     },
   );
 
-  return emitOutput(envelope, json, [
+  const lines = [
     `System Curator v${VERSION} (${implemented.length} commands)`,
-    `  Assistant profile: ${envelope.profiles.assistant || 'unconfigured (deterministic fallback active)'}`,
-    `  Teacher profile:   ${envelope.profiles.teacher || 'unconfigured (deterministic invariant fallback active)'}`,
+    `  Assistant profile: ${envelope.profiles.assistant || 'unconfigured (optional — deterministic fallback active)'}`,
+    `  Teacher profile:   ${envelope.profiles.teacher || 'unconfigured (optional — deterministic invariant fallback active)'}`,
+    `  Offline ready:     receipts, cli-audit, scan, grade --deterministic, undo`,
     `  Latest dossier:    ${ledger.latestDossierId || 'none'}`,
     `  Latest grade:      ${ledger.latestGradeId || 'none'}`,
-  ]);
+  ];
+  if (setupCommands.length) {
+    lines.push(`  Optional AI setup: ${setupCommands.join(' ; ')}`);
+  }
+  return emitOutput(envelope, json, lines);
 }
 
 async function cmdReceipts(args, startedAtMs) {
@@ -562,16 +634,14 @@ async function cmdGrade(args, startedAtMs) {
 
   const storeDir = curatorStoreDir();
   const ledger = readLedgerState(storeDir);
-  const dossierId = !values.dossier || values.dossier === 'latest' ? ledger.latestDossierId : values.dossier;
-  if (!dossierId) {
+  const requestedId = !values.dossier || values.dossier === 'latest' ? ledger.latestDossierId : values.dossier;
+  if (!requestedId) {
     throw new Error('No dossier found. Run "present system-curator scan --global" first.');
   }
-  const dossierPath = path.join(storeDir, `${dossierId}.json`);
-  if (!fs.existsSync(dossierPath)) {
-    throw new Error(`Dossier "${dossierId}" does not exist in ${storeDir}`);
-  }
 
-  const dossier = JSON.parse(fs.readFileSync(dossierPath, 'utf8'));
+  let dossierId = requestedId;
+  let dossier;
+  let graded;
   let teacherResult = {
     ok: true,
     model: 'deterministic-invariant-verifier',
@@ -579,11 +649,35 @@ async function cmdGrade(args, startedAtMs) {
     judgments: [],
   };
 
-  if (!values.deterministic && Array.isArray(dossier.proposals) && dossier.proposals.length > 0) {
-    teacherResult = invokeTeacherModel(dossier.proposals);
+  if (requestedId.startsWith('grade-')) {
+    const savedGradePath = path.join(storeDir, `${requestedId}.json`);
+    if (!fs.existsSync(savedGradePath)) {
+      throw new Error(`Saved grade "${requestedId}" does not exist in ${storeDir}`);
+    }
+    const savedGrade = JSON.parse(fs.readFileSync(savedGradePath, 'utf8'));
+    dossierId = savedGrade.dossierId || requestedId;
+    dossier = { scope: savedGrade.scope || 'global' };
+    graded = {
+      schemaVersion: savedGrade.schemaVersion || 1,
+      scope: savedGrade.scope || 'global',
+      gradedAt: new Date().toISOString(),
+      summary: savedGrade.summary,
+      sortPlanTsv: savedGrade.sortPlanTsv || '',
+      gradedProposals: Array.isArray(savedGrade.gradedProposals) ? savedGrade.gradedProposals : [],
+    };
+    const [prov = 'replayed', ...restModel] = String(savedGrade.teacherModelUsed || 'replayed:saved-grade').split(':');
+    teacherResult = { ok: true, provider: prov, model: restModel.join(':') || 'saved-grade', judgments: [] };
+  } else {
+    const dossierPath = path.join(storeDir, `${dossierId}.json`);
+    if (!fs.existsSync(dossierPath)) {
+      throw new Error(`Dossier "${dossierId}" does not exist in ${storeDir}`);
+    }
+    dossier = JSON.parse(fs.readFileSync(dossierPath, 'utf8'));
+    if (!values.deterministic && Array.isArray(dossier.proposals) && dossier.proposals.length > 0) {
+      teacherResult = invokeTeacherModel(dossier.proposals);
+    }
+    graded = gradeCuratorDossier(dossier, { teacherJudgments: teacherResult.judgments });
   }
-
-  const graded = gradeCuratorDossier(dossier, { teacherJudgments: teacherResult.judgments });
   const gradeId = `grade-${dossier.scope || 'global'}-${Date.now()}`;
   const gradePath = path.join(storeDir, `${gradeId}.json`);
   const sortPlanPath = path.join(storeDir, `${gradeId}-sort.tsv`);
@@ -756,6 +850,168 @@ async function cmdCliAudit(args, startedAtMs) {
   ]);
 }
 
+function loadInstalledPluginTargets({ pluginId = null, defaultsOnly = false, all = false } = {}) {
+  const pluginsDir = path.join(globalBrainDir(), 'plugins');
+  if (!fs.existsSync(pluginsDir)) return [];
+  const targets = [];
+  const defaultSet = new Set(BUNDLED_DEFAULT_PLUGIN_IDS);
+
+  for (const name of fs.readdirSync(pluginsDir).filter((n) => !n.startsWith('.')).sort()) {
+    const linkManifestPath = path.join(pluginsDir, name, 'plugin.json');
+    if (!fs.existsSync(linkManifestPath)) continue;
+    try {
+      const realManifestPath = fs.realpathSync(linkManifestPath);
+      const checkoutDir = path.dirname(realManifestPath);
+      const raw = fs.readFileSync(realManifestPath, 'utf8');
+      const manifest = JSON.parse(raw);
+      const id = manifest.id || name;
+      if (pluginId && id !== pluginId && name !== pluginId) continue;
+      if (!pluginId && !all && defaultsOnly && !defaultSet.has(id)) continue;
+      targets.push({ id, realManifestPath, checkoutDir, raw, manifest });
+    } catch {
+      // skip unreadable manifest
+    }
+  }
+  return targets;
+}
+
+function isManifestDirtyInGit(checkoutDir) {
+  if (!fs.existsSync(path.join(checkoutDir, '.git'))) return false;
+  try {
+    const out = execFileSync('git', ['-C', checkoutDir, 'status', '--porcelain', '--', 'plugin.json'], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 5000,
+    }).trim();
+    return out.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function cmdCliEnrich(args, startedAtMs) {
+  const { values } = parseArgs({
+    args,
+    options: {
+      plugin: { type: 'string' },
+      defaults: { type: 'boolean' },
+      all: { type: 'boolean' },
+      'dry-run': { type: 'boolean' },
+      apply: { type: 'boolean' },
+      json: { type: 'boolean' },
+    },
+    strict: false,
+  });
+
+  const defaultsOnly = Boolean(values.defaults || (!values.plugin && !values.all));
+  const targets = loadInstalledPluginTargets({
+    pluginId: values.plugin || null,
+    defaultsOnly,
+    all: Boolean(values.all),
+  });
+
+  const shouldApply = Boolean(values.apply && !values['dry-run']);
+  const storeDir = curatorStoreDir();
+  const ledger = readLedgerState(storeDir);
+  const transactionId = shouldApply ? `tx-cli-${Date.now()}` : null;
+  const snapshotDir = transactionId ? path.join(storeDir, 'snapshots', transactionId) : null;
+  if (snapshotDir) fs.mkdirSync(snapshotDir, { recursive: true });
+
+  const snapshotRecords = [];
+  const results = [];
+  let pluginsEnriched = 0;
+  let subcommandsEnrichedTotal = 0;
+
+  for (const target of targets) {
+    const enriched = enrichCliManifestMetadata(target.manifest);
+    if (!enriched.changed) {
+      results.push({
+        pluginId: target.id,
+        status: 'already-enriched',
+        enrichedSubcommands: 0,
+        totalSubcommands: enriched.totalSubcommands,
+        manifestPath: target.realManifestPath,
+      });
+      continue;
+    }
+
+    if (shouldApply) {
+      if (target.id !== PLUGIN_ID && isManifestDirtyInGit(target.checkoutDir)) {
+        results.push({
+          pluginId: target.id,
+          status: 'skipped-dirty-manifest',
+          enrichedSubcommands: 0,
+          totalSubcommands: enriched.totalSubcommands,
+          manifestPath: target.realManifestPath,
+        });
+        continue;
+      }
+      const backupFile = path.join(snapshotDir, `${target.id}-plugin.json`);
+      fs.writeFileSync(backupFile, target.raw);
+      fs.writeFileSync(target.realManifestPath, `${JSON.stringify(enriched.manifest, null, 2)}\n`);
+      snapshotRecords.push({
+        slug: `${target.id}:plugin.json`,
+        targetPath: target.realManifestPath,
+        backupFile,
+      });
+    }
+
+    pluginsEnriched++;
+    subcommandsEnrichedTotal += enriched.enrichedSubcommands;
+    results.push({
+      pluginId: target.id,
+      status: shouldApply ? 'applied' : 'preview',
+      enrichedSubcommands: enriched.enrichedSubcommands,
+      totalSubcommands: enriched.totalSubcommands,
+      manifestPath: target.realManifestPath,
+    });
+  }
+
+  if (shouldApply && snapshotRecords.length > 0) {
+    ledger.transactions = Array.isArray(ledger.transactions) ? ledger.transactions : [];
+    ledger.transactions.push({
+      transactionId,
+      kind: 'cli-enrich',
+      at: new Date().toISOString(),
+      updatedFilesCount: snapshotRecords.length,
+      records: snapshotRecords,
+    });
+    writeLedgerState(storeDir, ledger);
+  }
+
+  const envelope = wrapCliReturnEnvelope(
+    {
+      applied: shouldApply && snapshotRecords.length > 0,
+      dryRun: !shouldApply,
+      transactionId: snapshotRecords.length > 0 ? transactionId : null,
+      pluginsInspected: targets.length,
+      pluginsEnriched,
+      subcommandsEnrichedTotal,
+      results,
+    },
+    {
+      command: 'cli-enrich',
+      effect: 'write',
+      startedAtMs,
+      returnsContract: {
+        applied: 'boolean',
+        plugins_inspected: 'number',
+        plugins_enriched: 'number',
+        transaction_id: 'string',
+        results: 'object[]',
+      },
+      nextCommands: shouldApply
+        ? ['present system-curator cli-audit --all --json', `present system-curator undo --tx ${transactionId} --json`]
+        : ['present system-curator cli-enrich --defaults --apply --json'],
+    },
+  );
+
+  return emitOutput(envelope, Boolean(values.json), [
+    `CLI Metadata Enrichment (${shouldApply ? `APPLIED tx=${transactionId}` : 'DRY-RUN'}): ${pluginsEnriched}/${targets.length} plugin(s), ${subcommandsEnrichedTotal} subcommand(s)`,
+    ...results.slice(0, 20).map((r) => `  - ${r.pluginId}: ${r.status} (${r.enrichedSubcommands}/${r.totalSubcommands} subcommands)`),
+  ]);
+}
+
 async function cmdDaily(args, startedAtMs) {
   const json = args.includes('--json');
   const force = args.includes('--force');
@@ -836,6 +1092,7 @@ const IMPLEMENTED = {
   scan: cmdScan,
   grade: cmdGrade,
   'cli-audit': cmdCliAudit,
+  'cli-enrich': cmdCliEnrich,
   daily: cmdDaily,
   undo: cmdUndo,
 };
@@ -857,6 +1114,7 @@ Subcommands:
   scan        Run Assistant pre-curation pass (--global or --repo <name|path>)
   grade       Run Frontier Teacher grader & invariant verifier (--dry-run default, --apply snapshots)
   cli-audit   Audit plugin manifests for rich CLI return contracts and next-command metadata
+  cli-enrich  Enrich plugin.json subcommands with Core-aligned returns, boolean mutates_ssss, examples, and next_commands
   daily       Execute diff-gated post-preflight + SSSS daily discussion sweep
   undo        Transactionally roll back an applied curation transaction (--latest or --tx <id>)
 

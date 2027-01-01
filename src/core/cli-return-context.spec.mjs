@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cliReturn, describeRoute, cacheReturn } from './cli-return-context.mjs';
+import { cliReturn, describeRoute, cacheReturn, ensurePrivatePresentDir } from './cli-return-context.mjs';
 
 const roots = [];
 function setup(){
@@ -59,4 +59,17 @@ it('writes only one private slot per invocation by default',()=>{
   const file=path.join(home,'.present/cli-returns',String(r.pid%64)+'.json');
   expect(JSON.parse(fs.readFileSync(file)).pid).toBe(r.pid);
   expect(fs.statSync(file).mode&0o077).toBe(0);
+});
+it('provisions a private ~/.present directory during initialization and refuses symlinks',()=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'cli-return-init-'));
+  roots.push(root);
+  const cleanHome=path.join(root,'clean');
+  fs.mkdirSync(cleanHome);
+  expect(ensurePrivatePresentDir(cleanHome)).toBe(true);
+  expect(fs.lstatSync(path.join(cleanHome,'.present')).isDirectory()).toBe(true);
+  expect(fs.statSync(path.join(cleanHome,'.present')).mode&0o077).toBe(0);
+  const linkedHome=path.join(root,'linked'), target=setup();
+  fs.mkdirSync(linkedHome);
+  fs.symlinkSync(target,path.join(linkedHome,'.present'));
+  expect(ensurePrivatePresentDir(linkedHome)).toBe(false);
 });

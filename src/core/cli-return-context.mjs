@@ -102,6 +102,11 @@ export function cliReturn({home=os.homedir(), now=Date.now(), exitCode, command,
 }
 
 // Private, replaceable diagnostics only. Never capture payloads, paths or arguments.
+export function ensurePrivatePresentDir(home = os.homedir()) {
+  const root = path.join(home,'.present');
+  try { fs.mkdirSync(root,{mode:0o700}); } catch (e) { if (e.code !== 'EEXIST') return false; }
+  try { return privateDir(root); } catch { return false; }
+}
 export function cacheReturn(home, receipt) {
   const root = path.join(home,'.present');
   if (!privateDir(root)) return;
