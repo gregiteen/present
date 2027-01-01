@@ -50,7 +50,8 @@ describe('complete context delivery', () => {
     const parsed = JSON.parse(output);
     expect(parsed).toMatchObject({ ready: true, counts: { rules: 320, concise: 0, full: 320, referenced: 0 } });
     expect(parsed.context).toContain('Recommended task commands (lexical)');
-    expect(parsed.context).toContain('`total-recall context` — Check task context.');
+    expect(parsed.context).toContain('`present context` — Check task context.');
+    expect(parsed.context).not.toContain('`total-recall context` — Check task context.');
     expect(parsed.context).not.toContain('OVERSIZED_USAGE_FIXTURE');
     expect(parsed.stats.retrieval.commandReferences).toEqual({ count: 1, mode: 'lexical' });
     expect(parsed.stats.total_tokens).toBe(estimateTokens(output + '\n'));

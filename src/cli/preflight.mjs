@@ -628,7 +628,14 @@ export function normalizeNativeCall(input) {
  */
 async function gate(args) {
   process.exitCode = 2;
-  const rawInput = readStdin() || '{}';
+  const explain = (reason, fix = ACK_COMMAND) => process.stderr.write(`${reason}${/tr-preflight\s+--ack/.test(String(reason)) ? '' : ` Fix: ${fix}`}\n`);
+  const deny = (rule, reason) => {
+    process.stdout.write(`${JSON.stringify({ decision: 'deny', rule, reason, fix: ACK_COMMAND })}\n`);
+    explain(reason);
+  };
+  let rawInput;
+  try { rawInput = readStdin() || '{}'; }
+  catch (err) { return deny('gate-error', `TR-PREFLIGHT gate could not read its input: ${err.message}`); }
   let parsedEarly = null;
   try { parsedEarly = JSON.parse(rawInput); } catch { /* handled below */ }
   if (parsedEarly && typeof parsedEarly === 'object' && !Array.isArray(parsedEarly)) {
@@ -652,11 +659,6 @@ async function gate(args) {
       return;
     }
   } catch { /* an unreadable switch never disables the gate */ }
-  const explain = (reason, fix = ACK_COMMAND) => process.stderr.write(`${reason}${/tr-preflight\s+--ack/.test(String(reason)) ? '' : ` Fix: ${fix}`}\n`);
-  const deny = (rule, reason) => {
-    process.stdout.write(`${JSON.stringify({ decision: 'deny', rule, reason, fix: ACK_COMMAND })}\n`);
-    explain(reason);
-  };
   let call;
   try {
     try { call = JSON.parse(rawInput); } catch (err) { return deny('gate-error', `TR-PREFLIGHT gate could not read its input: ${err.message}`); }

@@ -90,7 +90,7 @@ describe('bootstrap token authentication', () => {
     const response = mockResponse();
     const next = vi.fn();
 
-    auth.requireAuth(request, response, next);
+    await auth.requireAuth(request, response, next);
 
     expect(response.statusCode).toBe(200);
     expect(next).toHaveBeenCalledTimes(1);
@@ -128,7 +128,7 @@ describe('bootstrap token authentication', () => {
     const auth = await loadServerAuth();
     const response = mockResponse();
     const next = vi.fn();
-    auth.requireAuth(mockRequest({ authorization: `Bearer ${brainToken}` }), response, next);
+    await auth.requireAuth(mockRequest({ authorization: `Bearer ${brainToken}` }), response, next);
     expect(response.statusCode).toBe(200);
     expect(next).toHaveBeenCalledTimes(1);
   });
@@ -138,7 +138,7 @@ describe('bootstrap token authentication', () => {
     const response = mockResponse();
     const next = vi.fn();
 
-    auth.requireAuth(mockRequest({ authorization: 'Bearer tr_notInThisStore000000000000000000000000' }), response, next);
+    await auth.requireAuth(mockRequest({ authorization: 'Bearer tr_notInThisStore000000000000000000000000' }), response, next);
 
     expect(response.statusCode).toBe(401);
     expect(response.body.error).toBe('Invalid PAT');

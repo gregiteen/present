@@ -18,7 +18,6 @@ import ssssRouter from '../server/routes/ssss.mjs';
 const selected = vi.hoisted(() => ({ vault: '' }));
 vi.mock('./logger.mjs', () => ({ logger: { info: vi.fn(), warn: vi.fn(), debug: vi.fn(), error: vi.fn() } }));
 vi.mock('./auto-compile.mjs', () => ({ autoCompileSurfaces: vi.fn(async () => true) }));
-vi.mock('./duplicate-guard.mjs', () => ({ assertNoDuplicateRule: vi.fn() }));
 vi.mock('../server/auth.mjs', () => ({
   requireAuth: (req, _res, next) => { req.auth = { role: 'admin' }; next(); },
   requireScope: () => (_req, _res, next) => next(),

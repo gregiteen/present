@@ -67,7 +67,8 @@ describe('context optimization populated synthetic walkthrough', () => {
    expect(block.length).toBeLessThan(6600);
    expect(block).toContain('Built-in commands:');
    expect(block).not.toContain('constraint 0');
-   expect(block).toContain('BEFORE ACTING');
+   expect(block).toMatch(/present tr-preflight --ack[^\n]*before acting/i);
+   expect(block).toContain('ready:true');
    const capsule=await compileContext({nodes,actions:['test'],budget:{total:16000}});
    expect(capsule.ready).toBe(true);
    expect(capsule.stats.required_ids).toHaveLength(50);

@@ -48,8 +48,9 @@ describe('context response contract (auth exercised by separate auth suites)', (
     expect(res.body.ready).toBe(true);
     expect(res.body.context).toContain('Keep records.');
     expect(res.body.stats.overflow_tokens).toBeGreaterThan(0);
-    expect(res.body.context).toContain('Use Total Recall for every task in every session.');
-    expect(res.body.context.indexOf('## Skill: total-recall')).toBeLessThan(res.body.context.indexOf('Keep records.'));
+    expect(res.body.context).toContain('Use Present for every task in every session.');
+    expect(res.body.context).toContain('## Skill: Present');
+    expect(res.body.context.indexOf('## Skill: Present')).toBeLessThan(res.body.context.indexOf('Keep records.'));
   });
   it.each([{ debug: 'true' }, { include_knowledge: 'true' }, { actions: 'read' }])('rejects malformed flags %j', async body => {
     expect((await request(app).post('/api/context').send(body)).status).toBe(400);

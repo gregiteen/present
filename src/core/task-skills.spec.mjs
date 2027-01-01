@@ -35,7 +35,7 @@ it('keeps installed startup instructions when routing is unavailable and budget 
   const skillSelection = { status: 'unavailable', detail: 'offline', skills: [], installedMain: 'Use the installed guide.' };
   const result = await compileContext({ query: 'Add two numbers', nodes: [], actions: ['read'],
     includeKnowledge: false, includeLocalAttention: false, budget: { total: 1 }, skillSelection });
-  expect(result.context).toContain('## Skill: total-recall (installed)');
+  expect(result.context).toContain('## Skill: Present (installed)');
   expect(result.context).toContain('Use the installed guide.');
 });
 

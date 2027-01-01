@@ -251,7 +251,7 @@ fs.statfsSync = function (target, ...args) {
   it('keeps ack --help free of acknowledgement and install side effects', () => {
     const result = ack('edit', { extra: ['--help'] });
     expect(result.status, result.stderr).toBe(0);
-    expect(result.stdout).toContain('Usage: total-recall preflight');
+    expect(result.stdout).toContain('Usage: present preflight');
     expect(calls()).toEqual([]);
     expect(fs.existsSync(path.join(home, '.agent/tr-preflight'))).toBe(false);
   });

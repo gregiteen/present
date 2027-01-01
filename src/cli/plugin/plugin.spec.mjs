@@ -5,6 +5,8 @@ import os from 'node:os';
 import { listPlugins } from './list.mjs';
 import { run } from './index.mjs';
 import { loadSecretsStore } from './monetization.mjs';
+import { installPlugin, readPluginRecord, findInstalled } from '../../core/plugin-store.mjs';
+import { writeFixturePlugin } from '../../core/testing/plugin-fixture.mjs';
 
 // Never touch the real mesh from a unit test.
 vi.mock('../../core/plugin-peers.mjs', async (importOriginal) => ({
@@ -101,34 +103,19 @@ describe('CLI Plugin Manager', () => {
     expect(parsed.peers[0].source).toBe('peer:mac-mini/reading-list');
   });
 
-  it('scaffolds a new plugin using createPlugin', async () => {
-    // The standalone repo lands beside the project; keep both under one private parent.
+  it.each([['legacy', []], ['lifecycle only', ['--managed-lifecycle']], ['branding only', ['--managed-branding']]])('rejects incomplete managed creation before writing: %s', async (_, flags) => {
+    // Positive managed provisioning and scaffold contracts are exercised in
+    // create.spec.mjs; this dispatcher must not permit legacy creation.
     const tmpParent = fs.mkdtempSync(path.join(os.tmpdir(), 'tr-test-plugin-'));
-    const tmpDir = path.join(tmpParent, 'project');
-    fs.mkdirSync(tmpDir, { recursive: true });
-    const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tmpDir);
-
+    const repo = path.join(tmpParent, 'tr-plugin-test-widget');
     try {
-      await run(['plugin', 'create', 'test-widget', '--repo-dir', path.join(tmpParent, 'tr-plugin-test-widget'), '--name', 'Test Widget', '--use-case', 'research', '--with-cli', '--with-generator']);
-      const pluginDir = path.join(sharedAgent, 'skills', 'total-recall', 'plugins', 'test-widget');
-      const manifestPath = path.join(pluginDir, 'plugin.json');
-      expect(fs.existsSync(manifestPath)).toBe(true);
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-      expect(manifest.id).toBe('test-widget');
-      expect(manifest.name).toBe('Test Widget');
-      expect(manifest.cli.command).toBe('test-widget');
-      expect(manifest.use_cases).toEqual(['research']);
-      expect(manifest.tasks).toBeUndefined();
-      expect(fs.existsSync(path.join(pluginDir, 'cli.mjs'))).toBe(true);
-      expect(fs.existsSync(path.join(pluginDir, 'generator.mjs'))).toBe(true);
-      expect(manifest.capability).toBeUndefined();
-      expect(fs.existsSync(path.join(pluginDir, 'capability'))).toBe(false);
-      expect(fs.readFileSync(path.join(pluginDir, 'README.md'), 'utf8')).toContain('total-recall plugin chunks page');
+      await expect(run(['plugin', 'create', 'test-widget', '--repo-dir', repo, ...flags])).rejects.toThrow(/present plugin-manager create/);
+      expect(fs.existsSync(repo)).toBe(false);
+      expect(fs.existsSync(path.join(sharedAgent, 'skills', 'total-recall', 'plugins', 'test-widget'))).toBe(false);
     } finally {
-      cwdSpy.mockRestore();
       fs.rmSync(tmpParent, { recursive: true, force: true });
     }
-  }, 60_000);
+  });
 
   it('monetizes, publishes to the store, and manages licenses', async () => {
     const tmpParent = fs.mkdtempSync(path.join(os.tmpdir(), 'tr-test-plugin-mon-'));
@@ -136,14 +123,21 @@ describe('CLI Plugin Manager', () => {
     fs.mkdirSync(tmpDir, { recursive: true });
     const cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(tmpDir);
 
+    const originalSecretBrain = process.env.TR_SECRETS_BRAIN;
+    process.env.TR_SECRETS_BRAIN = path.join(sharedAgent, 'skills', 'total-recall');
     try {
-      await run(['plugin', 'create', 'mon-plugin', '--repo-dir', path.join(tmpParent, 'tr-plugin-mon-plugin'), '--name', 'Monetized Plugin', '--with-cli']);
+      // Install a disposable synthetic open plugin. This test is about
+      // monetization and licensing, not project/repository provisioning.
+      const fixture = path.join(tmpParent, 'fixture');
+      fs.mkdirSync(fixture);
+      writeFixturePlugin(fixture, {id:'mon-plugin', name:'Monetized Plugin', description:'Synthetic licensing fixture', version:'1.0.0'});
+      await installPlugin(fixture, {projectRoot:tmpDir, recompile:false});
       const pluginDir = path.join(sharedAgent, 'skills', 'total-recall', 'plugins', 'mon-plugin');
       const manifestPath = path.join(pluginDir, 'plugin.json');
       expect(fs.existsSync(manifestPath)).toBe(true);
 
       // 1. Monetize plugin
-      await run(['plugin', 'monetize', 'mon-plugin', '--model', 'subscription', '--price-cents', '2500', '--currency', 'usd', '--period', 'monthly', '--json']);
+      await run(['plugin', 'monetize', 'mon-plugin', '--model', 'subscription', '--price-cents', '2500', '--currency', 'usd', '--period', 'monthly', '--checkout-url', 'https://example.invalid/checkout', '--json']);
       const updatedManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
       expect(updatedManifest.monetization).toBeDefined();
       expect(updatedManifest.monetization.model).toBe('subscription');
@@ -155,11 +149,13 @@ describe('CLI Plugin Manager', () => {
       await run(['plugin', 'publish', 'mon-plugin', '--json']);
       const publishedManifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
       expect(publishedManifest.id).toBe('mon-plugin');
+      expect(readPluginRecord(findInstalled('mon-plugin')).frontmatter).toMatchObject({store_deployed:true, locked:true});
 
-      // 3. License checkout and verify
+      // 3. License checkout and verify; direct fixture URL prevents any
+      // invocation of the payment-provider subprocess.
       consoleLogSpy.mockClear();
       await run(['plugin', 'license', 'mon-plugin', 'checkout', '--json']);
-      expect(consoleLogSpy).toHaveBeenCalled();
+      expect(JSON.parse(consoleLogSpy.mock.calls.at(-1)[0])).toMatchObject({checkout_url:'https://example.invalid/checkout', plugin:'mon-plugin'});
 
       // Verify without key -> exits code 1
       const exitCodeBefore = process.exitCode;
@@ -168,6 +164,8 @@ describe('CLI Plugin Manager', () => {
       expect(process.exitCode).toBe(1);
       process.exitCode = exitCodeBefore;
     } finally {
+      if (originalSecretBrain === undefined) delete process.env.TR_SECRETS_BRAIN;
+      else process.env.TR_SECRETS_BRAIN = originalSecretBrain;
       cwdSpy.mockRestore();
       fs.rmSync(tmpParent, { recursive: true, force: true });
     }
