@@ -1,6 +1,14 @@
 import { installPlugin as install } from '../../core/plugin-distribution.mjs';
 import { syncPluginCommands, removePluginCommands } from '../command.mjs';
 
+// Called only while the reviewed source transaction is held, including rollback.
+export async function reconcileReviewedInstalledCommands(plugin) {
+  removePluginCommands(plugin.id, { global: true, recompile: false });
+  const result = syncPluginCommands(plugin.dir, { global: true, recompile: false });
+  if (result.skipped.length) throw new Error('Reviewed replacement command ownership conflict: ' + result.skipped.map(c=>c.name).join(', '));
+  return result;
+}
+
 export async function installPlugin(args = []) {
   // Every plugin installs into the shared folder; `--global` is accepted and changes nothing.
   const isLink = args.includes('--link') || args.includes('-l');
@@ -58,6 +66,7 @@ export async function installPlugin(args = []) {
 
   try {
     const migration = reviewedBundledSha256 !== undefined || expectedBundledSha256 !== undefined;
+    const reviewedReplacement = reviewedInstalledSha256 !== undefined;
     const result = await install(source, { projectRoot: process.cwd(), link: isLink, replace:args.includes('--replace'), commit, reviewedInstalledSha256, reviewedBundledSha256, expectedBundledSha256,
       ...(migration ? { finalizeReviewedBundled: async (plugin) => {
         // Rebuild only this owner's generated commands, including on rollback.
@@ -65,7 +74,8 @@ export async function installPlugin(args = []) {
         syncPluginCommands(plugin.dir, { global: true });
         const { autoCompileSurfaces } = await import('../../core/auto-compile.mjs');
         if (!await autoCompileSurfaces({ layer: 'global' })) throw new Error('Reviewed bundled migration command/surface compilation failed');
-      } } : {}) });
+      } } : {}),
+      ...(reviewedReplacement ? { finalizeReviewedInstalled: reconcileReviewedInstalledCommands } : {}) });
     const from = result.source.kind === 'peer' ? `peer ${result.source.peer_hostname}` : result.source.kind;
     console.log(`\n✅ Installed '${result.plugin.name}' (id: ${result.plugin.id}, v${result.plugin.version}) from ${from}`);
     console.log(`   Location: ${result.plugin.dir}`);
@@ -76,7 +86,7 @@ export async function installPlugin(args = []) {
     } else if (result.dependencies?.reason && !['no package.json', 'no dependencies declared'].includes(result.dependencies.reason)) {
       console.log(`   Dependencies: NOT installed (${result.dependencies.reason})`);
     }
-    if (migration) return; // Transaction already synchronized commands and surfaces, or rolled back.
+    if (migration || reviewedReplacement) return; // Transaction already synchronized commands and surfaces, or rolled back.
     const cmds = syncPluginCommands(result.plugin.dir, { global: true });
     if (cmds.created.length) console.log(`   Commands: ${cmds.created.map((c) => `total-recall ${c}`).join(', ')}`);
     for (const c of cmds.skipped) console.log(`   Skipped command '${c.name}': ${c.reason}`);

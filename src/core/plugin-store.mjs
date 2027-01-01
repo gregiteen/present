@@ -716,6 +716,7 @@ export async function installPlugin(source, options = {}) {
   source = source.trim();
   const pin = options.commit;
   const reviewedInstalledSha256 = options.reviewedInstalledSha256;
+  const reviewedInstalled = reviewedInstalledSha256 !== undefined;
   const currentBundledHash = options.reviewedBundledSha256;
   const priorBundledHash = options.expectedBundledSha256;
   let reviewedBundled = null;
@@ -736,8 +737,8 @@ export async function installPlugin(source, options = {}) {
     if (matches.length !== 1) throw new Error('Reviewed bundled migration requires a unique verified canonical bundled owner origin');
     reviewedBundled = { id: matches[0].id, currentSha256: currentBundledHash, previousSha256: priorBundledHash };
   }
-  if (reviewedInstalledSha256 !== undefined && (typeof reviewedInstalledSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(reviewedInstalledSha256) || !options.replace || options.automatic || link || pin === undefined || !isGitSource(source))) {
-    throw new Error('Reviewed replacement requires --replace, an exact Git commit, and one full installed SHA-256; manual copied Git installs only');
+  if (reviewedInstalledSha256 !== undefined && (typeof reviewedInstalledSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(reviewedInstalledSha256) || !options.replace || options.automatic || options.recompile === false || link || pin === undefined || !isGitSource(source))) {
+    throw new Error('Reviewed replacement requires --replace, an exact Git commit, one full installed SHA-256 and compilation; manual copied Git installs only');
   }
   if (pin !== undefined && (typeof pin !== 'string' || !/^[0-9a-f]{40}$/i.test(pin))) {
     throw new Error('Git commit pin must be a full 40-character hexadecimal object ID');
@@ -846,6 +847,12 @@ export async function installPlugin(source, options = {}) {
       }
       const replaceOptions = { relink: options.replace === true && link === true && !options.automatic && sourceRecord.kind === 'link', reviewedInstalledSha256, reviewedOrigin: source, reviewedBundled };
       if (exists) assertReplaceablePlugin(id, dest, previous, replaceOptions);
+      if (reviewedInstalled && typeof options.finalizeReviewedInstalled !== 'function') {
+        const priorManifest = JSON.parse(fs.readFileSync(path.join(dest, 'plugin.json'), 'utf8'));
+        if (priorManifest.commands?.length || manifest.commands?.length) {
+          throw new Error('Reviewed replacement with generated commands requires the scoped command finalizer');
+        }
+      }
       if (exists && reviewedInstalledSha256 === undefined && sourceRecord.kind === 'git' && sameSource(sourceRecord, previous?.source)) {
         return { plugin, source: previous.source, sha256: previous.sha256, dependencies, previousDirectory: null, unchanged: true, compilation: { skipped: true } };
       }
@@ -853,7 +860,7 @@ export async function installPlugin(source, options = {}) {
         throw new Error(`Plugin '${id}' changed since its update was checked`);
       }
       if (sourceRecord.kind === 'git' && options.automatic) await checkAutomaticGitInstall(candidate, id, projectRoot);
-      const reviewedCandidateHash = reviewedBundled ? hashPluginDir(candidate).sha256 : null;
+      const reviewedCandidateHash = reviewedBundled || reviewedInstalled ? hashPluginDir(candidate).sha256 : null;
       if (sourceRecord.kind !== 'link') {
         const installDeps = options.installDependencies || installPluginDependencies;
         dependencies = await installDeps(candidate, id, { allowScripts: previous?.allow_install_scripts === true });
@@ -862,13 +869,14 @@ export async function installPlugin(source, options = {}) {
       sha256 = hashPluginDir(candidate, { distribution: Boolean(verifiedSha) }).sha256;
       if (verifiedSha && sha256 !== verifiedSha) throw new Error('Received plugin changed during dependency installation');
       if (reviewedBundled && sha256 !== reviewedCandidateHash) throw new Error('Reviewed bundled candidate source changed during dependency installation');
+      if (reviewedInstalled && sha256 !== reviewedCandidateHash) throw new Error('Reviewed candidate source changed during dependency installation');
 
       // A checkout may have changed while dependencies were being installed.
       if (exists) {
         if (reviewedInstalledSha256 !== undefined || reviewedBundled) {
           const currentRecord = readPluginRecord({ id, scope, pluginsDir });
           if (!sameSource(previous?.source, currentRecord?.source) || previous?.sha256 !== currentRecord?.sha256 ||
-              (reviewedBundled && (JSON.stringify(previous?.frontmatter) !== JSON.stringify(currentRecord?.frontmatter) || previous?.body !== currentRecord?.body))) {
+              ((reviewedBundled || reviewedInstalled) && (JSON.stringify(previous?.frontmatter) !== JSON.stringify(currentRecord?.frontmatter) || previous?.body !== currentRecord?.body))) {
             throw new Error(`Plugin '${id}' installation record changed after review`);
           }
         }
@@ -886,13 +894,18 @@ export async function installPlugin(source, options = {}) {
         fs.renameSync(candidate, dest);
         switched = true;
         // On reviewed migration, even a partially failed receipt write must be restored.
-        if (reviewedBundled) recorded = true;
+        if (reviewedBundled || reviewedInstalled) recorded = true;
         await writeRecord({ id, manifest, scope, pluginsDir, source: sourceRecord, sha256, shared: previous?.shared || false });
         recorded = true;
         if (reviewedBundled) {
           reviewedCompilation = await recompileAfterPluginMutation(projectRoot, true, options.compileDependencies || {});
           if (reviewedCompilation.ok !== true) throw new Error('Reviewed bundled migration compilation failed: ' + reviewedCompilation.error);
           if (options.finalizeReviewedBundled) await options.finalizeReviewedBundled(plugin);
+        }
+        if (reviewedInstalled) {
+          if (options.finalizeReviewedInstalled) await options.finalizeReviewedInstalled(plugin);
+          reviewedCompilation = await recompileAfterPluginMutation(projectRoot, true, options.compileDependencies || {});
+          if (reviewedCompilation.ok !== true) throw new Error('Reviewed replacement compilation failed: ' + reviewedCompilation.error);
         }
         await emit(vaultRoot, id, 'installed', { version, scope, source: sourceRecord, sha256,
           ...(reviewedInstalledSha256 !== undefined ? { reviewed_replacement: { previous_source: previous.source, previous_sha256: previous.sha256, reviewed_sha256: reviewedInstalledSha256, retained_directory: path.basename(archive) } } : {}),
@@ -911,6 +924,19 @@ export async function installPlugin(source, options = {}) {
           try { if (options.finalizeReviewedBundled) await options.finalizeReviewedBundled(plugin); }
           catch (err) { restorationError ||= err.message; }
           if (restorationError) throw new Error('Reviewed bundled source and receipt restored, but derived restoration failed: ' + restorationError, { cause: error });
+        }
+        if (reviewedInstalled && switched) {
+          const priorRecord = readPluginRecord({ id, scope, pluginsDir });
+          if (hashPluginDir(dest).sha256 !== reviewedInstalledSha256 || JSON.stringify(priorRecord?.frontmatter) !== JSON.stringify(previous.frontmatter) || priorRecord?.body !== previous.body) {
+            throw new Error('Reviewed replacement rollback could not verify the prior source and receipt', { cause: error });
+          }
+          let restorationError = null;
+          try { if (options.finalizeReviewedInstalled) await options.finalizeReviewedInstalled(plugin); }
+          catch (err) { restorationError = err.message; }
+          const restored = await recompileAfterPluginMutation(projectRoot, true, options.compileDependencies || {});
+          if (restored.ok !== true) restorationError ||= restored.error;
+          if (restorationError) throw new Error('Reviewed replacement source and receipt restored, but derived restoration failed: ' + restorationError, { cause: error });
+          throw new Error('Reviewed replacement failed; prior source, receipt and compilation restored: ' + error.message, { cause: error });
         }
         throw error;
       }

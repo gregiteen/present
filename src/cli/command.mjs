@@ -327,7 +327,7 @@ export function reportFailedCompile(isGlobal, out = console.warn) {
  * A command that already exists and was generated from this plugin is refreshed;
  * one that exists from anywhere else is left alone and reported.
  */
-export function syncPluginCommands(pluginDir, { global: isGlobal = false } = {}) {
+export function syncPluginCommands(pluginDir, { global: isGlobal = false, recompile = true } = {}) {
   const { root, manifest } = readCommandManifest(pluginDir);
   const commandsDir = resolveTargetDir(isGlobal);
   const result = { created: [], skipped: [] };
@@ -371,12 +371,12 @@ export function syncPluginCommands(pluginDir, { global: isGlobal = false } = {})
     } catch { /* non-fatal history bookkeeping */ }
     result.created.push(entry.name);
   }
-  if (result.created.length) recompileSurfaces(isGlobal);
+  if (recompile && result.created.length) recompileSurfaces(isGlobal);
   return result;
 }
 
 /** Remove the commands a plugin generated (only files carrying its generated header). */
-export function removePluginCommands(pluginId, { global: isGlobal = false } = {}) {
+export function removePluginCommands(pluginId, { global: isGlobal = false, recompile = true } = {}) {
   const commandsDir = resolveTargetDir(isGlobal);
   const removed = [];
   if (!fs.existsSync(commandsDir)) return removed;
@@ -401,7 +401,7 @@ export function removePluginCommands(pluginId, { global: isGlobal = false } = {}
       removed.push(commandName);
     }
   }
-  if (removed.length) recompileSurfaces(isGlobal);
+  if (recompile && removed.length) recompileSurfaces(isGlobal);
   return removed;
 }
 

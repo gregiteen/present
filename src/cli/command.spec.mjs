@@ -85,6 +85,10 @@ describe('plugin command generation', () => {
   });
 
   it('creates and dispatches through the real CLI while preserving handler exit codes', () => {
+    const manifestPath = path.join(plugin, 'plugin.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    manifest.commands[0].effect = 'write'; // Background-capable fixture must declare its actual effect.
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
     const brain = path.join(root, '.agent', 'skills', 'total-recall');
     fs.mkdirSync(brain, { recursive: true });
     fs.writeFileSync(path.join(brain, 'SKILL.md'), '# Test brain\n');
