@@ -15,14 +15,15 @@ import { projectActivationOverride, readActivationRecord } from '../core/plugin-
 import { GATE_MODES, gateConfigPath, projectBrainDir, readGateLayers, resolveGateMode, writeGateMode } from '../core/gate-mode.mjs';
 import { installHarnessHooks, installPreflightAdapter, loadGateAdapters } from '../core/harness-hooks.mjs';
 import { ackDirectory, callerArguments, capsuleVerb, controlPlaneSecretReadDenial, decide, gatePackageBroken, OPEN_COMMANDS, isAckCommand, isAckContinuation, isCheckCommand, isProjectDocPath, isSubagentPayload, nativeToolOf, sessionOf, skillOfPath, skillOfPayload, splitSequentialSegments, SWEEP_CONSULT_MS, whenGateFails } from '../core/preflight-gate.mjs';
-import { DEFAULT_DISABLE_TTL_MS, MAX_AGENT_DISABLE_TTL_MS, consumePreflightDisableCode, createPreflightDisableRequest, notifyPreflightSwitchEvent, readPreflightSwitch } from '../core/preflight-switch.mjs';
-import { ACK_COMMAND, CAPSULE_REFRESH_MS, acknowledge, readReceipt, canKeepStamps, checkAgentReceipt, checkAnyReceipt, commitDeferredReceipt, findRoot, forgetCapsuleDeliveries, lastArrivalMs, lastCapsuleDelivery, lastConsultMs, lastDelegatedMs, lastSessionAck, lastPromptMs, markArrival, markDelegated, markPrompt, markSessionAck, markSessionAckPending, completeSessionAcknowledgment, markSkillLoaded, noteCaller, pendingRoot, readSkillRuleIndex, recordDecision, recordPendingRoot, sessionHasStanding, sessionKey, readDecisions, skillRuleState, takeCaller, voidSessionAck, sessionReadProjectDocs, sessionUsedProjectManager, touchProjectDocs, touchProjectManager } from '../core/preflight-receipt.mjs';
+import { DEFAULT_DISABLE_TTL_MS, MAX_AGENT_DISABLE_TTL_MS, consumePreflightDisableCode, createPreflightDisableRequest, requestDesktopReply, notifyPreflightApproval, notifyPreflightSwitchEvent, readPreflightSwitch } from '../core/preflight-switch.mjs';
+import { CAPSULE_REFRESH_MS, acknowledge, readReceipt, canKeepStamps, checkAgentReceipt, checkAnyReceipt, commitDeferredReceipt, findRoot, forgetCapsuleDeliveries, lastArrivalMs, lastCapsuleDelivery, lastConsultMs, lastDelegatedMs, lastSessionAck, lastPromptMs, markArrival, markDelegated, markPrompt, markSessionAck, markSessionAckPending, completeSessionAcknowledgment, markSkillLoaded, noteCaller, pendingRoot, readSkillRuleIndex, recordDecision, recordPendingRoot, sessionHasStanding, sessionKey, readDecisions, skillRuleState, takeCaller, voidSessionAck, sessionReadProjectDocs, sessionUsedProjectManager, touchProjectDocs, touchProjectManager } from '../core/preflight-receipt.mjs';
 import { beginCodexAcknowledgment, checkCodexReceipt, confirmCodexAcknowledgment, continueCodexAcknowledgment, planCodexAcknowledgment, readCodexDelivery, stageCodexAcknowledgment, startCodexDelivery } from '../core/codex-preflight-delivery.mjs';
 import { AGY_MAX_CHUNK_BYTES, AGY_MAX_INLINE_BYTES, INLINE_CAP_BYTES, agyEnvSession, clearAgyDelivery, deliverAgyPart, readAgyPending, stageAgyAcknowledgment } from '../core/agy-preflight-delivery.mjs';
 import { stateDir, rootKey, writeBookkeeping } from '../core/preflight-stamps.mjs';
-import { resolveCliBrand } from '../core/brand-identity.mjs';
+import { buildAckCommand, resolveCliBrand } from '../core/brand-identity.mjs';
+const ACK_COMMAND = buildAckCommand();
 
-const USAGE = `Usage: total-recall preflight <command>
+const USAGE = `Usage: present preflight <command>
   ack --task "<task>" [--action read,edit,test] [--repo <name>] [--rules-only] [--progressive] [--json]   Record a receipt after context ready:true and rules verify, and print the capsule.
                                                             A new task always prints the capsule. Prints one line instead only when this session
                                                             acknowledged the same task with the same rules and skills in the last 15 minutes
@@ -37,9 +38,9 @@ const USAGE = `Usage: total-recall preflight <command>
   session-start                                             Session-hook entry: compaction or clear voids the session's ack, and the next ack prints the capsule; always exits 0
   codex-ack-post                                            Native Codex result-hook entry: confirm the delivered acknowledgment part
   install [--harness <id>|--all] [--dry-run]                Install the gate for a harness, or for every harness here. Install and update do this.
-  request-disable --reason "..."                            Send a 6-digit single-use approval code to operator notifications to pause preflight for repair.
-  disable --reason "..." [--code <6-digit>] [--ttl-minutes 15] | enable | status
-                                                            Operator pause (default 15m auto-expiry TTL, notified via OS + Operator Alerts).
+  request-disable --reason "..." [--until-enabled [--desktop-reply]]    Send a 6-digit single-use approval code to operator notifications to pause preflight for repair.
+  disable --reason "..." [--code <6-digit>] [--ttl-minutes 15 | --until-enabled] | enable | status
+                                                            Use --until-enabled for manual resume. Timed pauses default to 15 minutes.
   stage-local                                               Verify fast gates, pack immutable .tgz, and install local Present Core snapshot with native bindings.
   mode [enforce] [--plugin <id>] [--repo] [--json]
                                                             Show operator state and configured plugin modes.
@@ -47,7 +48,7 @@ const USAGE = `Usage: total-recall preflight <command>
                                                             The session the user is talking to is never asked to route its own work.
   coverage [--dir <folder>] [--json]                        List plugins as declared or missing; exit 1 on a gap. Default: the shared plugin folder
   verify | report                                           Harness adapters, owned by the cli-agents plugin
-Aliases: total-recall tr-preflight --ack | --check. A receipt lasts 30 minutes (config preflight_max_age_minutes).
+Aliases: present tr-preflight --ack | --check. A receipt lasts 30 minutes (config preflight_max_age_minutes).
 Each session acknowledges for itself where the harness sends a session id, and that goes with it between repositories.
 A new instruction from the user needs a new acknowledgement. Under another project brain, working tools wait for that brain's context.
 With no session id, each directory needs its own receipt. A repository with no skills of its own uses the machine's shared ones.`;
@@ -147,7 +148,7 @@ function resolveRepoFlagRoot(args, verb = 'ack') {
     return {
       ok: false,
       root: null,
-      problems: [`Registered repository "${repoName}" not found. Run \`total-recall brain list\` to see registered repositories.`],
+      problems: [`Registered repository "${repoName}" not found. Run \`present brain list\` to see registered repositories.`],
     };
   }
   return { ok: true, root: findRoot(resolved) };
@@ -180,7 +181,7 @@ function check(args) {
   const agyPending = !caller?.codexNative && agySession ? readAgyPending(agySession) : null;
   if (agyPending) {
     result.ok = false;
-    result.problems = [`Antigravity preflight delivery is incomplete (part ${agyPending.nextPart} of ${agyPending.totalParts} unread). Run: total-recall tr-preflight --ack --part ${agyPending.nextPart}`];
+    result.problems = [`Antigravity preflight delivery is incomplete (part ${agyPending.nextPart} of ${agyPending.totalParts} unread). Run: present tr-preflight --ack --part ${agyPending.nextPart}`];
   }
   if (result.ok && caller?.session && !caller.codexNative) {
     const own = lastSessionAck(caller.session);
@@ -444,7 +445,7 @@ async function ack(args) {
   const ok = result.ok && dependencies?.ok !== false;
   // JSON callers need structured command metadata. Text callers already receive
   // ranked operations inside a fresh capsule. Avoid a second catalog lookup.
-  const hasHints = /^### (?:Recommended task commands \((?:hybrid|lexical)\)|CLI guidance)$/m.test(result.capsule || '');
+  const hasHints = /^### (?:Recommended task commands \((?:hybrid|lexical)\)|CLI guidance)$/m.test(result.delivery?.supporting || result.capsule || '');
   const commands = result.ok && !rulesOnly && (wantsJson || !hasHints)
     ? await taskCommands(task, { projectRoot: root, limit: wantsJson ? 6 : 3, lexicalOnly: !wantsJson && Boolean(progressive || result.deltaMode) }) : [];
   if (codexCall && ok) {
@@ -452,7 +453,7 @@ async function ack(args) {
     if (!block) return printFailure(['Codex could not stage the acknowledgment in the current context. Run it again.']);
     if (wantsJson) console.log(JSON.stringify({ ok: true, capsule: block, commands, dependencies }));
     else {
-      printTaskCommands(commands, root, { compactPluginSummary: true });
+      printTaskCommands(commands, root, { compactPluginSummary: true, deltaAlreadyDelivered: result.delivery.mode !== 'full' });
       console.log(block);
     }
     return;
@@ -493,7 +494,7 @@ async function ack(args) {
             part: staged.part,
             totalParts: staged.totalParts,
             nextPart: staged.nextPart,
-            nextCommand: `total-recall tr-preflight --ack --part ${staged.nextPart} --json`,
+            nextCommand: `present tr-preflight --ack --part ${staged.nextPart} --json`,
             receipt: null,
             capsule: staged.text,
             unchanged: false,
@@ -725,7 +726,7 @@ async function install(args) {
   const harness = flag(args, '--harness') || 'claude';
   const dryRun = args.includes('--dry-run');
   if (args.includes('--remove') || args.includes('--off')) {
-    console.error('✖ The preflight gate has no off switch. If it blocks work, fix the cause: `total-recall tr-preflight --ack` names it, and `total-recall rules` stays open to repair it.');
+    console.error('✖ Keep the hooks installed. Use `present preflight status` to check enforcement or `present preflight request-disable --until-enabled --reason "..."` for an operator-approved pause.');
     process.exitCode = 1;
     return;
   }
@@ -1038,8 +1039,8 @@ export function metaharnessPaused(command) {
   } catch { /* no repository override */ }
   if (enabled) return null;
   return {
-    reason: 'TR-PREFLIGHT gate: Metaharness is paused (shared activation policy), so its dispatch is refused. Do the work directly in this session with Total Recall and the owning plugins: investigate, implement, test, document with `total-recall project-manager log` and update the project docs.',
-    fix: 'work directly with Total Recall and the owning plugins',
+    reason: 'TR-PREFLIGHT gate: Metaharness is paused (shared activation policy), so its dispatch is refused. Do the work directly in this session with Present and the owning plugins: investigate, implement, test, document with `present project-manager log` and update the project docs.',
+    fix: 'work directly with Present and the owning plugins',
   };
 }
 
@@ -1135,7 +1136,7 @@ function judge(call, { payload, harness, readablePaths, session = null, subagent
       // What clears this is a record, so it is not required where none can be kept.
       if (!canKeepStamps()) return null;
       arrivedAt = brain;
-      return { brain, told: Boolean(lastArrivalMs(brain, session)), use: `cd ${brain} && total-recall context "<task>" --action read,edit,test` };
+      return { brain, told: Boolean(lastArrivalMs(brain, session)), use: `cd ${brain} && present context "<task>" --action read,edit,test` };
     },
     skillRules: (names) => {
       if (!session || delegated) return null;
@@ -1151,7 +1152,7 @@ function judge(call, { payload, harness, readablePaths, session = null, subagent
       const skill = named || Object.keys(state.loaded).find(owed);
       // What clears this is a record, so it is not required where none can be kept.
       if (!skill || !canKeepStamps()) return null;
-      return { skill, count: index[skill].count, command: Boolean(named), use: `total-recall context --skill ${skill}` };
+      return { skill, count: index[skill].count, command: Boolean(named), use: `present context --skill ${skill}` };
     },
     mode: (kind, plugin) => {
       layers ??= readGateLayers({ globalBrainDir: globalBrainDirFor(), root });
@@ -1383,9 +1384,11 @@ async function remind(args) {
       : (before && !before.voided
         ? `TR-PREFLIGHT: this is a new instruction, and the earlier acknowledgement was for earlier work. If answering it needs any tool, first run this on its own, naming the new task, and read everything it prints: ${ACK_COMMAND}`
         : null);
-    const memory = prompt && !agyMode ? await promptMemory(prompt, call.cwd || process.cwd()) : null;
-    if (args.includes('--json')) console.log(JSON.stringify({ reminder: text, ...(memory ? { memory,
-      ...(prompt ? { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: [text, memory].filter(Boolean).join('\n\n---\n\n') } } : {}) } : {}) }));
+    // The acknowledgment loads task evidence after a real task is named. Do
+    // not search and inject a second batch of evidence before asking for it.
+    const memory = prompt && !agyMode && !text ? await promptMemory(prompt, call.cwd || process.cwd()) : null;
+    if (args.includes('--json')) console.log(JSON.stringify({ reminder: text, ...(memory && { memory }),
+      ...(prompt && (text || memory) && { hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: [text, memory].filter(Boolean).join('\n\n---\n\n') } }) }));
     else if (agyMode) console.log(text ? JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: text } }] }) : '{}');
     else if (text || memory) console.log([text, memory].filter(Boolean).join('\n\n---\n\n'));
   } catch {
@@ -1542,7 +1545,7 @@ async function mode(args) {
     if (value !== 'enforce') return fail(`✖ Plugin gates are configured to enforce and have no "${value}" bypass.`);
     const plugin = flag(args, '--plugin');
     if (plugin && !plugins.includes(plugin)) return fail(`No plugin here declares raw commands under "${plugin}". Declared: ${plugins.join(', ') || 'none'}.`);
-    if (repo && !fs.existsSync(brain)) return fail(`${root} has no project brain to hold this setting. Run total-recall init there, or leave off --repo.`);
+    if (repo && !fs.existsSync(brain)) return fail(`${root} has no project brain to hold this setting. Run present init there, or leave off --repo.`);
     writeGateMode(brain, { mode: 'enforce', plugin });
   }
   const layers = readGateLayers({ globalBrainDir: globalBrainDirFor(), root });
@@ -1621,8 +1624,8 @@ async function stageLocalCore(args = []) {
 
 /**
  * Operator switch for the preflight system while it is being fixed:
- * - `request-disable --reason "..."`: sends a 6-digit approval code to operator notifications
- * - `disable --reason "..." [--code <6-digit>] [--ttl-minutes 15]`: pauses enforcement with auto-expiry TTL + alert
+ * - `request-disable --reason "..." [--until-enabled]`: sends a 6-digit approval code to operator notifications
+ * - `disable --reason "..." [--code <6-digit>] [--ttl-minutes 15 | --until-enabled]`: pauses enforcement with auto-expiry TTL + alert
  * - `enable`: resumes enforcement + alert
  * - `status`: reports current state
  */
@@ -1634,6 +1637,8 @@ async function switchControl(args) {
     console.log(JSON.stringify({ enabled: !state.disabled, ...(state.disabled ? state : {}) }, null, 2));
     return;
   }
+  const untilEnabled = args.includes('--until-enabled');
+  const durationFlag = untilEnabled ? ' --until-enabled' : '';
   if (action === 'request-disable') {
     const reason = (flag(args, '--reason') || '').trim();
     if (reason.length < 6) {
@@ -1642,13 +1647,24 @@ async function switchControl(args) {
       return;
     }
     const harness = process.env.ANTIGRAVITY_AGENT ? 'agy' : (process.env.CLAUDECODE ? 'claude' : (process.env.CODEX_SANDBOX ? 'codex' : 'agent'));
-    const { code, expiresAt } = createPreflightDisableRequest({ reason, harness, cwd: process.cwd() });
-    notifyPreflightSwitchEvent({
-      title: '⚠️ Preflight Disable Requested',
-      message: `[${harness} · ${path.basename(process.cwd())}] "${reason}" — Approval Code: ${code} (valid 10m until ${expiresAt})`,
-      severity: 'critical',
-    });
-    console.log(`✔ Sent 6-digit approval code to operator notifications for reason: "${reason}" (expires ${expiresAt}). Ask the operator for the code, then run: present preflight disable --reason ${JSON.stringify(reason)} --code <6-digit>`);
+    const { code, expiresAt } = createPreflightDisableRequest({ reason, harness, untilEnabled, cwd: process.cwd() });
+    if (args.includes('--desktop-reply') && untilEnabled) {
+      const reply = requestDesktopReply(code, { report: status => console.error('Desktop approval:', status) });
+      if (!reply) {
+        console.error('No valid desktop reply received. Enforcement settings have not changed.');
+        process.exitCode = 1;
+        return;
+      }
+      return switchControl(['disable', '--until-enabled', '--code', reply]);
+    }
+    const delivered = notifyPreflightApproval(code, { untilEnabled });
+    if (!delivered) {
+      console.error('The approval code could not be sent to the operator desktop.');
+      console.error(`The operator can pause preflight directly from Terminal: present preflight disable --reason ${JSON.stringify(reason)}${durationFlag}`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log(`Sent the approval code to Present Preflight Approval in Notification Center. It expires at ${expiresAt}. Ask the operator for the code, then run: present preflight disable --reason ${JSON.stringify(reason)}${durationFlag} --code <6-digit>`);
     return;
   }
   if (action === 'disable') {
@@ -1662,9 +1678,17 @@ async function switchControl(args) {
       process.exitCode = 1;
       return;
     }
+    const hasTtl = args.some(arg => arg === '--ttl-minutes' || arg.startsWith('--ttl-minutes='));
+    const requested = hasTtl ? Math.round(Number(rawTtlMin) * 60000) : DEFAULT_DISABLE_TTL_MS;
+    if ((hasTtl && untilEnabled) || !Number.isSafeInteger(requested) || requested < 1 ||
+        !Number.isFinite(new Date(Date.now() + requested).getTime())) {
+      console.error('Use either --until-enabled or a positive --ttl-minutes duration.');
+      process.exitCode = 1;
+      return;
+    }
     let effectiveReason = reason;
     if (code) {
-      const checkCode = consumePreflightDisableCode(code);
+      const checkCode = consumePreflightDisableCode(code, { untilEnabled });
       if (!checkCode.ok) {
         console.error(`✖ ${checkCode.error}`);
         process.exitCode = 1;
@@ -1672,29 +1696,19 @@ async function switchControl(args) {
       }
       effectiveReason = effectiveReason || checkCode.reason;
     }
-    let ttlMs = DEFAULT_DISABLE_TTL_MS;
-    if (rawTtlMin !== null && rawTtlMin !== undefined) {
-      const parsedMin = Number(rawTtlMin);
-      if (!Number.isFinite(parsedMin) || parsedMin <= 0) {
-        console.error('✖ --ttl-minutes must be a positive number.');
-        process.exitCode = 1;
-        return;
-      }
-      ttlMs = Math.round(parsedMin * 60 * 1000);
-    }
-    if (code || isAgentEnv) ttlMs = Math.min(ttlMs, MAX_AGENT_DISABLE_TTL_MS);
+    const ttlMs = untilEnabled ? null : (code || isAgentEnv) ? Math.min(requested, MAX_AGENT_DISABLE_TTL_MS) : requested;
     const state = setPreflightSwitch(true, {
       reason: effectiveReason,
       ttlMs,
       approvedBy: code ? 'operator-code' : 'operator-direct',
     });
-    const ttlMinutes = Math.round(ttlMs / 60000);
+    const duration = state.expiresAt ? 'until ' + state.expiresAt : 'until manually enabled';
     notifyPreflightSwitchEvent({
-      title: `⚠️ Present Preflight DISABLED (${ttlMinutes}m TTL)`,
-      message: `Reason: ${state.reason || 'unspecified'} · Auto-resumes at ${state.expiresAt}`,
-      severity: 'critical',
+      title: 'Present preflight paused',
+      message: `Paused ${duration}. ${state.reason || ''}`.trim(),
+      severity: 'high',
     });
-    console.log(`Preflight gate disabled for every harness${state.reason ? ` (${state.reason})` : ''} (auto-resumes at ${state.expiresAt}). The hooks stay installed; re-enable early with: total-recall preflight enable`);
+    console.log(`Preflight gate disabled for every harness ${duration}. Hooks stay installed. Resume with present preflight enable.`);
     return;
   }
   if (action === 'enable') {
@@ -1707,7 +1721,7 @@ async function switchControl(args) {
     console.log('Preflight gate enabled for every harness.');
     return;
   }
-  console.error('Usage: total-recall preflight request-disable --reason "..." | disable --reason "..." [--code <6-digit>] [--ttl-minutes 15] | enable | status');
+  console.error('Usage: present preflight request-disable --reason "..." [--until-enabled] | disable --reason "..." [--code <6-digit>] [--ttl-minutes 15 | --until-enabled] | enable | status');
   process.exitCode = 1;
 }
 

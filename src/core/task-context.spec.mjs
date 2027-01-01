@@ -62,6 +62,13 @@ describe('TASK-CONTEXT-01 task evidence', () => {
     expect(result.summary.sources[0]).toMatchObject({ kind: 'vault', layer: 'project', slug: 'session-renewal' });
   });
 
+  it('uses embeddings for ranking without admitting unrelated evidence when lexical grounding is required', async () => {
+    const nodes = [fact('auth', 'Saved CRM credential inventory.'), fact('deployment', 'Build artifacts for another application.')];
+    const result = await retrieveTaskKnowledge({ ...options, query: 'find saved CRM credentials',
+      nodes, loadIndex: () => freshIndex(nodes), minLexicalOverlap: 0.3, requireLexicalOverlap: true });
+    expect(result.summary.sources.map(source => source.slug)).toEqual(['auth']);
+  });
+
   it('selects a relevant late passage and a bounded explicit neighbor, excluding rules and other repos', async () => {
     const nodes = [fact('renewal', `${'unrelated preface\n'.repeat(220)}Rotate the password before expiry.\nThe operator owns renewal.`, { related: ['rollback', 'foreign-rule', 'foreign-repo'] }),
       fact('rollback', 'Revoke the retired credential after acceptance.'),

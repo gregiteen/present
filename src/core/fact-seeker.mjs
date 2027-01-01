@@ -6,6 +6,7 @@ import os from 'os';
 import { callLocalRuntime, cleanAndParseJSON } from './runtime.mjs';
 import { writeNode, atomicWrite, safeStringify } from './vault.mjs';
 import { getNodes } from './vault-cache.mjs';
+import { checkDuplicateRule } from './duplicate-guard.mjs';
 import { logger } from './logger.mjs';
 import {
   loadResearchConfig,
@@ -1272,6 +1273,19 @@ Output ONLY valid JSON.`;
           body: inst.body || ''
         };
         
+        const dupCheck = checkDuplicateRule(ruleNode, {
+          vaultDir,
+          derivedDir: path.join(localBrainDir, 'memory-derived'),
+          globalVaultDir: path.join(getBrainDir(), 'memory-vault'),
+        });
+        if (dupCheck.isDuplicate) {
+          logger.info({
+            subsystem: 'fact-seeker',
+            message: `Skipped duplicate synthesized rule ${ruleSlug} (matches ${dupCheck.matchedNode?.slug})`
+          });
+          continue;
+        }
+
         await writeNode(ruleNode, vaultDir);
         rulesSynthesized = true;
         logger.info({

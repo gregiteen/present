@@ -1,15 +1,14 @@
 /**
- * Hermes-Grade Fail-Closed Duplicate Memory Guard
+ * Hermes-Grade Fail-Closed Duplicate Memory Guard (PF-RULES-GUARD-01)
  *
- * Implements pre-write semantic collision checking co-opted from Nous Hermes / Hindsight
- * (_find_related_observations).
- *
- * Prevents agents from polluting the vault with duplicate rules or disguising
- * rule-violation incidents by re-recording existing invariants.
+ * Implements pre-write semantic collision checking across active rules in both
+ * project and global vaults, normalizing legacy brand aliases to Present and
+ * comparing full bodies, verified concise directives, and vector embeddings.
  *
  * Invariant:
- * If an active rule or invariant with high token similarity or vector semantic proximity
- * already exists, the write MUST FAIL CLOSED (Exit Code 1) with ZERO disk bytes written.
+ * If an active rule or invariant with high token similarity, concise-directive equivalence,
+ * brand-normalized equality, or vector semantic proximity already exists, the write
+ * MUST FAIL CLOSED with ZERO disk bytes written.
  */
 
 import fs from 'node:fs';
@@ -24,23 +23,64 @@ const STOPWORDS = new Set([
   'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from', 'has', 'he',
   'in', 'is', 'it', 'its', 'of', 'on', 'that', 'the', 'to', 'was', 'were',
   'will', 'with', 'before', 'after', 'using', 'used', 'use', 'any', 'all',
-  'should', 'must', 'each', 'this', 'these', 'those', 'such', 'than', 'then'
+  'should', 'must', 'each', 'this', 'these', 'those', 'such', 'than', 'then',
 ]);
+
+/**
+ * Normalize legacy pre-rebrand product and CLI identifiers to canonical Present terms
+ * so reworded duplicates across the rebrand boundary collide deterministically.
+ */
+export function normalizeBrandAliases(text) {
+  if (!text || typeof text !== 'string') return '';
+  return text
+    .replace(/\btr-plugin-vibebrain-remote\b/gi, 'present-plugin-present-home')
+    .replace(/\bvibebrain[\s_-]*remote\b/gi, 'Present Home')
+    .replace(/\btotal[\s_-]*recall[\s_-]*brain\b/gi, 'Present')
+    .replace(/\btotal[\s_-]*recall\b/gi, 'present')
+    .replace(/\btr-preflight\b/gi, 'preflight')
+    .replace(/\bprsnt\b/gi, 'present')
+    .replace(/\bnpx\s+present\b/gi, 'present');
+}
+
+/**
+ * Canonical normalized text form for deterministic rule equality and containment checks.
+ */
+export function normalizeRuleText(text) {
+  if (!text || typeof text !== 'string') return '';
+  return normalizeBrandAliases(text)
+    .toLowerCase()
+    .replace(/[’‘`"]/g, "'")
+    .replace(/\bnpx\s+present\b/g, 'present')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/[.!?]+$/, '');
+}
+
+export function conciseDirectiveOf(node) {
+  const dir = node?.x_context_concise?.directive;
+  return typeof dir === 'string' && dir.trim() ? dir.trim() : null;
+}
+
+export function isLiveActiveRule(node, nowMs = Date.now()) {
+  if (!node || node.status !== 'active' || !RULE_CATEGORIES.has(node.category)) return false;
+  if (node.superseded_by) return false;
+  if (node.expires_at && Date.parse(node.expires_at) <= nowMs) return false;
+  return true;
+}
 
 /**
  * Normalize and stem a token to its canonical semantic root.
  */
 export function stemToken(word) {
   let w = word.toLowerCase();
-  // Strip trailing punctuation
   w = w.replace(/[^a-z0-9_-]/g, '');
   if (w.length <= 2) return w;
 
-  // Synonyms and domain stems
   if (w === 'docs' || w === 'documentation') return 'doc';
   if (w === 'apis' || w === 'api') return 'api';
   if (w === 'models' || w === 'model') return 'model';
   if (w === 'names' || w === 'strings' || w === 'string') return 'name';
+  if (w === 'repositories' || w === 'repos' || w === 'repository') return 'repo';
   if (w.startsWith('search')) return 'search';
   if (w.startsWith('hardcod')) return 'hardcode';
   if (w.startsWith('pretrain')) return 'pretrain';
@@ -51,7 +91,6 @@ export function stemToken(word) {
   if (w.startsWith('verif')) return 'verify';
   if (w.startsWith('check')) return 'check';
 
-  // Standard suffix stripping
   if (w.endsWith('ing') && w.length > 5) return w.slice(0, -3);
   if (w.endsWith('es') && w.length > 4) return w.slice(0, -2);
   if (w.endsWith('s') && !w.endsWith('ss') && w.length > 3) return w.slice(0, -1);
@@ -62,11 +101,11 @@ export function stemToken(word) {
 }
 
 /**
- * Tokenize text into stemmed, stopword-filtered semantic tokens.
+ * Tokenize text into stemmed, brand-normalized, stopword-filtered semantic tokens.
  */
 export function tokenize(text) {
   if (!text || typeof text !== 'string') return new Set();
-  const rawWords = text
+  const rawWords = normalizeBrandAliases(text)
     .toLowerCase()
     .replace(/[^a-z0-9\s_-]/g, ' ')
     .split(/\s+/)
@@ -157,19 +196,17 @@ export function logIncident(incident, derivedDir) {
   }
 }
 
+function loadSafeEmbeddings(dir) {
+  if (!dir || !fs.existsSync(path.join(dir, 'embeddings.db'))) return null;
+  try {
+    return loadEmbeddingsIndex(dir);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Check if a candidate rule/invariant node is a duplicate of an existing active node.
- *
- * @param {object} candidate - The candidate node to be remembered.
- * @param {object} options
- * @param {string} options.vaultDir - Path to current vault directory.
- * @param {string} [options.derivedDir] - Path to memory-derived directory.
- * @param {string} [options.globalVaultDir] - Global vault, as resolved by the caller's brain owner. Also searched when it differs from vaultDir.
- * @param {string} [options.projectRoot] - Repository root directory.
- * @param {number} [options.jaccardThreshold=0.45] - Threshold for token overlap.
- * @param {number} [options.containmentThreshold=0.60] - Threshold for candidate containment.
- * @param {number} [options.cosineThreshold=0.82] - Threshold for embedding cosine similarity.
- * @returns {object} { isDuplicate: boolean, matchedNode?: object, similarity?: number, surfaceLoc?: object }
  */
 export function checkDuplicateRule(candidate, options = {}) {
   const {
@@ -181,6 +218,7 @@ export function checkDuplicateRule(candidate, options = {}) {
     containmentThreshold = 0.60,
     cosineThreshold = 0.82,
     exactOnly = false,
+    candidateVector = null,
     ignore = () => false,
   } = options;
 
@@ -188,21 +226,20 @@ export function checkDuplicateRule(candidate, options = {}) {
     return { isDuplicate: false };
   }
 
-  // Load existing active nodes from the target vault
-  const vaultNodes = getNodes(vaultDir).filter(
-    (n) => n.status === 'active' && RULE_CATEGORIES.has(n.category) && n.slug !== candidate.slug
-  );
+  const nowMs = Date.now();
+  const vaultNodes = vaultDir && fs.existsSync(vaultDir)
+    ? getNodes(vaultDir).filter((n) => isLiveActiveRule(n, nowMs) && n.slug !== candidate.slug)
+    : [];
 
-  // If in a project brain, also check global vault to prevent duplicating global invariants
   let allNodes = [...vaultNodes];
   if (globalVaultDir && vaultDir !== globalVaultDir && fs.existsSync(globalVaultDir)) {
     try {
-      const globalNodes = getNodes(globalVaultDir).filter(
-        (n) => n.status === 'active' && RULE_CATEGORIES.has(n.category) && n.slug !== candidate.slug
-      );
+      const globalNodes = getNodes(globalVaultDir)
+        .filter((n) => isLiveActiveRule(n, nowMs) && n.slug !== candidate.slug)
+        .map((n) => ({ ...n, _layer: n._layer || 'global' }));
       allNodes = [...allNodes, ...globalNodes];
     } catch {
-      // Ignore global load errors if any
+      // Ignore global load errors
     }
   }
 
@@ -211,75 +248,99 @@ export function checkDuplicateRule(candidate, options = {}) {
   }
 
   const candidateBody = (candidate.body || '').trim();
-  const candidateNorm = candidateBody.toLowerCase().replace(/\s+/g, ' ');
-  const candidateTokens = tokenize(
-    `${candidate.title || ''} ${candidateBody} ${candidate.subject || ''} ${candidate.predicate || ''} ${candidate.object || ''}`
+  const candidateConcise = conciseDirectiveOf(candidate);
+  const candidateNorms = [normalizeRuleText(candidateBody), normalizeRuleText(candidateConcise)].filter(
+    (s) => s.length > 10,
   );
+  const candidateTokenSets = [
+    tokenize(`${candidate.title || ''} ${candidateBody} ${candidate.subject || ''} ${candidate.predicate || ''} ${candidate.object || ''}`),
+    ...(candidateConcise ? [tokenize(candidateConcise)] : []),
+  ].filter((s) => s.size > 0);
 
-  // Optional vector index check
-  let embeddingsIndex = null;
-  if (derivedDir && fs.existsSync(path.join(derivedDir, 'embeddings.db'))) {
-    try {
-      embeddingsIndex = loadEmbeddingsIndex(derivedDir);
-    } catch {
-      embeddingsIndex = null;
-    }
-  }
+  const localEmbeddings = loadSafeEmbeddings(derivedDir);
+  const globalDerivedDir = globalVaultDir ? path.join(path.dirname(globalVaultDir), 'memory-derived') : null;
+  const globalEmbeddings = globalDerivedDir && globalDerivedDir !== derivedDir
+    ? loadSafeEmbeddings(globalDerivedDir)
+    : null;
+
+  const resolvedCandidateVec = candidateVector
+    || localEmbeddings?.[candidate.slug]?.embedding
+    || globalEmbeddings?.[candidate.slug]?.embedding
+    || null;
 
   for (const existing of allNodes) {
     if (ignore(existing)) continue;
     const existingBody = (existing.body || '').trim();
-    const existingNorm = existingBody.toLowerCase().replace(/\s+/g, ' ');
+    const existingConcise = conciseDirectiveOf(existing);
+    const existingNorms = [normalizeRuleText(existingBody), normalizeRuleText(existingConcise)].filter(
+      (s) => s.length > 10,
+    );
 
-    // 1. Exact or near-exact normalized body match
-    if (candidateNorm.length > 10 && (candidateNorm === existingNorm ||
-        (!exactOnly && (existingNorm.includes(candidateNorm) || candidateNorm.includes(existingNorm))))) {
-      const surfaceLoc = findSurfaceLocation(existing.slug, projectRoot);
-      return {
-        isDuplicate: true,
-        matchedNode: existing,
-        similarity: 1.0,
-        surfaceLoc,
-      };
+    // 1. Exact or brand-normalized body / concise-directive match
+    for (const cNorm of candidateNorms) {
+      for (const eNorm of existingNorms) {
+        if (cNorm === eNorm || (!exactOnly && (eNorm.includes(cNorm) || cNorm.includes(eNorm)))) {
+          const surfaceLoc = findSurfaceLocation(existing.slug, projectRoot);
+          return {
+            isDuplicate: true,
+            matchedNode: existing,
+            similarity: 1.0,
+            matchKind: cNorm === eNorm ? 'normalized-exact' : 'normalized-substring',
+            surfaceLoc,
+          };
+        }
+      }
     }
     if (exactOnly) continue;
 
-    // 2. Token Jaccard similarity & Containment
-    const existingTokens = tokenize(
-      `${existing.title || ''} ${existingBody} ${existing.subject || ''} ${existing.predicate || ''} ${existing.object || ''}`
-    );
-    const tokenSim = jaccard(candidateTokens, existingTokens);
-    const containSim = containment(candidateTokens, existingTokens);
+    // 2. Token Jaccard similarity & Containment (across full rule text and verified concise directives)
+    const existingTokenSets = [
+      tokenize(`${existing.title || ''} ${existingBody} ${existing.subject || ''} ${existing.predicate || ''} ${existing.object || ''}`),
+      ...(existingConcise ? [tokenize(existingConcise)] : []),
+    ].filter((s) => s.size > 0);
 
-    if (tokenSim >= jaccardThreshold || containSim >= containmentThreshold) {
+    let bestTokenSim = 0;
+    let bestContainSim = 0;
+    for (const cSet of candidateTokenSets) {
+      for (const eSet of existingTokenSets) {
+        bestTokenSim = Math.max(bestTokenSim, jaccard(cSet, eSet));
+        if (cSet.size >= 4) {
+          bestContainSim = Math.max(bestContainSim, containment(cSet, eSet));
+        }
+      }
+    }
+
+    if (bestTokenSim >= jaccardThreshold || bestContainSim >= containmentThreshold) {
       const surfaceLoc = findSurfaceLocation(existing.slug, projectRoot);
-      const effectiveSim = Math.max(tokenSim, containSim);
+      const effectiveSim = Math.max(bestTokenSim, bestContainSim);
       return {
         isDuplicate: true,
         matchedNode: existing,
         similarity: Math.round(effectiveSim * 1000) / 1000,
+        matchKind: 'lexical-overlap',
         surfaceLoc,
       };
     }
 
-    // 3. Vector Embedding similarity (if available)
-    if (embeddingsIndex && embeddingsIndex[candidate.slug] && embeddingsIndex[existing.slug]) {
+    // 3. Vector Embedding similarity (local or global index)
+    const existingVec = localEmbeddings?.[existing.slug]?.embedding
+      || globalEmbeddings?.[existing.slug]?.embedding
+      || null;
+    if (resolvedCandidateVec && existingVec) {
       try {
-        const vecSim = cosineSimilarity(
-          embeddingsIndex[candidate.slug].embedding,
-          embeddingsIndex[existing.slug].embedding
-        );
+        const vecSim = cosineSimilarity(resolvedCandidateVec, existingVec);
         if (vecSim >= cosineThreshold) {
           const surfaceLoc = findSurfaceLocation(existing.slug, projectRoot);
           return {
             isDuplicate: true,
             matchedNode: existing,
             similarity: Math.round(vecSim * 1000) / 1000,
+            matchKind: 'vector-cosine',
             surfaceLoc,
           };
         }
       } catch {
-        // Fall back to token match
+        // Fall back to lexical match
       }
     }
   }
@@ -340,7 +401,7 @@ export function assertNoDuplicateRule(candidate, options = {}) {
     'active in its context.',
     '',
     'Refusing to write duplicate node. Zero disk bytes written.',
-    'Fix the agent\'s behavior at the source.',
+    "Fix the agent's behavior at the source.",
     '================================================================================',
     '',
   ].join('\n');

@@ -21,6 +21,7 @@ import edit from './edit.mjs';
 import { readConfigValue } from './config.mjs';
 import { findRoot } from '../core/preflight-receipt.mjs';
 import { checkRuleDraft } from '../core/rule-check.mjs';
+import { applyRuleFleetDedupe, formatFleetSortPlanTsv, planRuleFleetDedupe } from '../core/rule-fleet-dedupe.mjs';
 
 const POLICY_SLUG = 'context-policy';
 const ALL_ACTIONS = [...CONTEXT_ACTIONS];
@@ -57,6 +58,10 @@ function help() {
 
     fleet status|refresh [--json]         Inspect or refresh the configured Present-global policy projection
     fleet edit <slug> --expected <revision> --body-file <file> [--json]  Edit an existing non-immutable fleet rule at its canonical owner
+    fleet-audit [--all-brains] [--brain NAME] [--budget N] [--include-disabled] [--json]
+             Audit capsule tokens, legacy brand-name debt, and duplicate rules across registered brains
+    dedupe  [--all-brains] [--brain NAME] [--export-plan F.tsv] [--include-immutable] [--apply] [--json]
+             Preview or auto-supersede deterministic exact, brand-normalized, concise-equivalent, and global-shadowing duplicates (takes vault snapshots before --apply)
     audit   [--budget N] [--top N] [--json]   Capsule size per action, largest rules, curation health
     show    <slug> [--global|--project|--brain NAME] [--json]  Print one rule's full text (the capsule's rule ids are expandable this way)
     history <slug> [--global|--project|--brain NAME] [--json]  A rule's change history (timestamp, action, before/after revision)
@@ -608,6 +613,105 @@ async function changelog(args) {
   }
 }
 
+async function fleetAudit(args) {
+  const { flags } = parseFlags(args, ['budget', 'brain']);
+  if (flags.help) {
+    console.log('Usage: present rules fleet-audit [--all-brains] [--brain NAME] [--budget N] [--include-disabled] [--json]');
+    return;
+  }
+  const brains = getBothBrains();
+  const budget = explicitBudget(flags) ?? configuredBudget() ?? 7000;
+  const report = planRuleFleetDedupe({
+    globalBrainDir: brains.global?.brainDir,
+    activeProject: brains.project || null,
+    brainFilter: flags.brain || null,
+    allBrains: flags['all-brains'] !== false,
+    includeDisabled: Boolean(flags['include-disabled']),
+    budget,
+  });
+  if (flags.json) {
+    console.log(JSON.stringify(report, null, 2));
+    return;
+  }
+  const t = report.totals;
+  console.log(`Rule Fleet Audit: ${t.brainsScanned} brain(s) · ${t.totalActiveRules} active rules (${t.totalArchivedRules} archived) · ${t.overBudgetBrains} over ${budget}-tok budget · ${t.totalLegacyBrandRules} legacy-brand rules`);
+  console.log(`  duplicates: ${t.deterministicDuplicates} deterministic (~${t.estimatedSavedTokens} tok), ${t.protectedDuplicates} protected, ${t.nearDuplicateSuspects} near-duplicate suspect(s)`);
+  for (const b of report.brains.filter(x => x.overBudget || x.deterministicDuplicates > 0 || x.legacyBrandRules > 0 || x.kind === 'global').slice(0, 25)) {
+    console.log(`  - ${b.name} [${b.kind}]: ${b.activeRules} active · capsule ~${b.capsuleTokens} tok${b.overBudget ? ' (OVER BUDGET)' : ''} · ${b.deterministicDuplicates} dup · ${b.legacyBrandRules} legacy-brand`);
+  }
+}
+
+async function dedupe(args) {
+  const { flags } = parseFlags(args, ['brain', 'export-plan', 'budget']);
+  if (flags.help) {
+    console.log('Usage: present rules dedupe [--all-brains] [--brain NAME] [--export-plan F.tsv] [--include-immutable] [--apply] [--json]');
+    return;
+  }
+  const brains = getBothBrains();
+  const budget = explicitBudget(flags) ?? configuredBudget() ?? 7000;
+  const plan = planRuleFleetDedupe({
+    globalBrainDir: brains.global?.brainDir,
+    activeProject: brains.project || null,
+    brainFilter: flags.brain || null,
+    allBrains: Boolean(flags['all-brains'] || !flags.brain),
+    includeDisabled: Boolean(flags['include-disabled']),
+    includeImmutable: Boolean(flags['include-immutable']),
+    budget,
+  });
+  if (flags['export-plan']) {
+    const outFile = path.resolve(flags['export-plan']);
+    fs.mkdirSync(path.dirname(outFile), { recursive: true });
+    fs.writeFileSync(outFile, formatFleetSortPlanTsv(plan, { targetBrain: flags.brain || null }), 'utf8');
+  }
+  let execution = null;
+  let compilation = null;
+  if (flags.apply) {
+    execution = await applyRuleFleetDedupe(plan);
+    if (!execution.ok) process.exitCode = 1;
+    else if (execution.applied) {
+      const { autoCompileSurfaces } = await import('../core/auto-compile.mjs');
+      const log = console.log;
+      if (flags.json) console.log = (...line) => console.error(...line);
+      try {
+        compilation = { ok: await autoCompileSurfaces({ layer: 'global', silent: Boolean(flags.json) }) };
+      } finally {
+        console.log = log;
+      }
+      if (!compilation.ok) {
+        console.error('Rules were deduplicated, but automatic compilation failed. Run present compile --global to retry.');
+        process.exitCode = 1;
+      }
+    }
+  }
+  const payload = {
+    ok: (execution ? execution.ok : true) && (compilation ? compilation.ok : true),
+    applied: Boolean(execution?.applied),
+    ...(flags['export-plan'] ? { exportedPlan: path.resolve(flags['export-plan']) } : {}),
+    totals: plan.totals,
+    deterministicMerges: plan.deterministicMerges,
+    protectedDuplicates: plan.protectedDuplicates,
+    nearDuplicateSuspects: plan.nearDuplicateSuspects,
+    ...(execution ? { execution } : {}),
+    ...(compilation ? { compilation } : {}),
+  };
+  if (flags.json) {
+    console.log(JSON.stringify(payload, null, 2));
+    return;
+  }
+  if (!plan.deterministicMerges.length) {
+    console.log(`Rule Dedupe: 0 deterministic duplicates across ${plan.totals.brainsScanned} brain(s) (${plan.totals.nearDuplicateSuspects} near-duplicate suspect(s)).`);
+  } else if (flags.apply) {
+    console.log(`Rule Dedupe Applied: retired ${execution.retiredCount} duplicate rule(s) across ${execution.snapshots.length} snapshotted vault(s) (~${plan.totals.estimatedSavedTokens} tok saved).`);
+    for (const err of execution.errors) console.error(`  ✖ ${err}`);
+  } else {
+    console.log(`Rule Dedupe Preview (pass --apply to snapshot & retire): ${plan.deterministicMerges.length} deterministic duplicate(s) (~${plan.totals.estimatedSavedTokens} tok) across ${plan.totals.brainsScanned} brain(s).`);
+    for (const m of plan.deterministicMerges.slice(0, 25)) {
+      console.log(`  - [${m.brain}] ${m.retiredSlug} -> ${m.keeperLayer === 'global' ? 'global:' : ''}${m.keeperSlug} (${m.reason})`);
+    }
+  }
+  if (flags['export-plan']) console.log(`  Exported sort plan: ${path.resolve(flags['export-plan'])}`);
+}
+
 export default async function rules(args = []) {
   const [cmd, ...rest] = args;
   if (!cmd || cmd === '--help' || cmd === 'help') return help();
@@ -635,6 +739,8 @@ export default async function rules(args = []) {
     if (op==='refresh' && status.state!=='current') process.exitCode=1;
     return;
   }
+  if (cmd === 'fleet-audit') return fleetAudit(rest);
+  if (cmd === 'dedupe') return dedupe(rest);
   if (cmd === 'concise') return concise(rest);
   if (cmd === 'audit') return audit(rest);
   if (cmd === 'check') return check(rest);

@@ -47,7 +47,7 @@ export function startCodexDelivery(session, source, { home = os.homedir() } = {}
 }
 
 export function planCodexAcknowledgment(plan, current, state, session, skills) {
-  const host = { session, generation: state.generation };
+  const host = { session, generation: state.generation, orderIndependent: true };
   const retained = state.receipt ? state.retained : null;
   const delivery = plan(current, { ...host, retained });
   const refresh = state.refresh || state.requiresFresh || state.beforeCompaction ||
@@ -55,7 +55,7 @@ export function planCodexAcknowledgment(plan, current, state, session, skills) {
     (retained && JSON.stringify(retained.skills) !== JSON.stringify(skills));
   if (!refresh) return delivery;
   const full = plan(current, host);
-  return { ...full, notice: 'This complete current acknowledgment supersedes every earlier Total Recall acknowledgment. Follow only the current rules and skills when all parts have been delivered.' };
+  return { ...full, notice: 'This Present acknowledgment supersedes earlier acknowledgments. Follow only the current rules and skills after delivery is complete.' };
 }
 
 export function beginCodexAcknowledgment(session, toolUseId, { continuation = false, home = os.homedir() } = {}) {
@@ -99,10 +99,10 @@ function stageChunk(session, state, pending, toolUseId, home) {
   const token = crypto.randomUUID();
   const body = chunks[index];
   const remaining = index + 1 < chunks.length;
-  const header = 'Total Recall acknowledgment (' + mode + ')'
+  const header = 'Present acknowledgment (' + mode + ')'
     + (chunks.length > 1 ? ' — part ' + (index + 1) + ' of ' + chunks.length : '');
   const block = header + '\nTR-ACK-BEGIN ' + token + '\n' + body + '\nTR-ACK-END ' + token
-    + (remaining ? '\nContinue reading with `total-recall tr-preflight --ack --continue` before running other tools.' : '');
+    + (remaining ? '\nContinue reading with `present tr-preflight --ack --continue` before running other tools.' : '');
   const proof = { ...pending, token, bodyHash: digest(body), bodyBytes: Buffer.byteLength(body), toolUseId };
   return storeDelivery(session, { ...state, pending: proof }, home) ? block : null;
 }
@@ -111,7 +111,14 @@ export function stageCodexAcknowledgment({ session, generation, toolUseId, resul
   const state = readCodexDelivery(session, { home });
   if (!state || state.generation !== generation || !toolUseId || state.activeToolUseId !== toolUseId) return null;
   const { receipt, delivery, heldSkills } = result;
-  const body = [delivery.text, delivery.supporting, delivery.notice].filter(Boolean).join('\n\n---\n\n');
+  const supporting = String(delivery.supporting || '').split('\n\n---\n\n');
+  const isCommandGuidance = block => /^### (?:Recommended task commands|CLI guidance)/.test(block.trimStart());
+  const body = [
+    ...supporting.filter(isCommandGuidance),
+    delivery.text,
+    ...supporting.filter(block => !isCommandGuidance(block)),
+    delivery.notice,
+  ].filter(Boolean).join('\n\n---\n\n');
   const pending = { chunks: splitBody(body), mode: delivery.mode, index: 0, receipt, heldSkills,
     projectBriefDelivered: delivery.projectBriefDelivered === true,
     retained: { ...delivery.receipt, skills: receipt.skills } };

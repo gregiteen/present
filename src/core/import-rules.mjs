@@ -16,6 +16,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import { writeNode } from './vault.mjs';
 import { getNodes } from './vault-cache.mjs';
+import { checkDuplicateRule } from './duplicate-guard.mjs';
 import { agentDir, brainDir } from './config.mjs';
 
 const AGENT_DIR = agentDir;
@@ -255,6 +256,14 @@ export async function importRuleFiles(files, { force = false, vaultDir = VAULT_D
         },
         body: content,
       };
+
+      if (!force) {
+        const dup = checkDuplicateRule(node, { vaultDir });
+        if (dup.isDuplicate) {
+          skipped.push({ ...file, reason: `duplicate of ${dup.matchedNode.slug}` });
+          continue;
+        }
+      }
 
       await writeNode(node, vaultDir);
       imported.push({ slug: node.slug, title: node.title, file: file.absolutePath, size: file.size });

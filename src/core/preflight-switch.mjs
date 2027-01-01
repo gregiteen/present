@@ -1,6 +1,6 @@
 /**
  * Operator switch for the preflight gate, with out-of-band operator approval,
- * instant notifications, and automatic TTL re-enable.
+ * instant notifications, and manual or timed re-enable.
  *
  * Default is enabled (the gate enforces). A missing, unreadable, or expired
  * switch file means enabled so preflight can never stay disabled accidentally.
@@ -39,7 +39,8 @@ export function readPreflightSwitch(brainDir = globalBrainDirFor(), { now = Date
     if (parsed.disabled !== true) return { disabled: false };
     if (typeof parsed.expiresAt === 'string') {
       const expMs = Date.parse(parsed.expiresAt);
-      if (Number.isFinite(expMs) && now >= expMs) {
+      if (!Number.isFinite(expMs)) return { disabled: false };
+      if (now >= expMs) {
         return { disabled: false, expiredAt: parsed.expiresAt };
       }
     }
@@ -84,6 +85,7 @@ export function createPreflightDisableRequest({
   reason,
   home = os.homedir(),
   now = Date.now(),
+  untilEnabled = false,
   harness = null,
   cwd = process.cwd(),
 } = {}) {
@@ -95,6 +97,7 @@ export function createPreflightDisableRequest({
   const record = {
     codeHash: sha256Hex(code),
     reason: String(reason || '').trim(),
+    untilEnabled,
     requestedAt: new Date(now).toISOString(),
     expiresAt,
     harness,
@@ -107,7 +110,7 @@ export function createPreflightDisableRequest({
 }
 
 /** Verify and consume a single-use 6-digit approval code. */
-export function consumePreflightDisableCode(code, { home = os.homedir(), now = Date.now() } = {}) {
+export function consumePreflightDisableCode(code, { untilEnabled = false, home = os.homedir(), now = Date.now() } = {}) {
   const normalized = String(code || '').trim();
   if (!/^\d{6}$/.test(normalized)) return { ok: false, error: 'Approval code must be a 6-digit number.' };
   const file = pendingDisableRequestFile(home);
@@ -121,6 +124,9 @@ export function consumePreflightDisableCode(code, { home = os.homedir(), now = D
   if (!Number.isFinite(expMs) || now >= expMs) {
     try { fs.rmSync(file, { force: true }); } catch { /* ignore */ }
     return { ok: false, error: 'Pending preflight disable code expired (10m limit). Request a new code.' };
+  }
+  if (untilEnabled !== (record.untilEnabled === true)) {
+    return { ok: false, error: 'Pause duration differs from the approval request. Request a matching code.' };
   }
   const expected = Buffer.from(String(record.codeHash || ''), 'hex');
   const actual = Buffer.from(sha256Hex(normalized), 'hex');
@@ -142,25 +148,49 @@ function shouldSendLiveOperatorAlert() {
   return true;
 }
 
-/** Fire an immediate desktop + Operator Alerts notification whenever preflight is requested/disabled/enabled. */
-export function notifyPreflightSwitchEvent({ title, message, severity = 'high' } = {}) {
-  if (!shouldSendLiveOperatorAlert()) return { sent: false, skipped: 'test-env' };
-  let desktopSent = false;
+/** Deliver the code to the operator's desktop, outside the ordinary alert log. */
+export function notifyPreflightApproval(code, { untilEnabled = false, run = spawnSync, platform = process.platform, live = shouldSendLiveOperatorAlert() } = {}) {
+  if (!live || platform !== 'darwin' || !/^\d{6}$/.test(code)) return false;
+  try {
+    const result = run('terminal-notifier', [
+      '-title', 'Present Preflight Approval',
+      '-group', 'present-preflight-approval',
+      '-activate', 'com.apple.Terminal',
+      '-sound', 'Ping',
+    ], { input: `Code ${code}. Expires in 10 minutes. ${untilEnabled ? 'Pause until manually enabled.' : 'Timed pause.'}\n`, stdio: ['pipe', 'ignore', 'ignore'], timeout: 2500 });
+    return result.status === 0;
+  } catch { return false; }
+}
+
+/** Keep the approval response in this process. Clicks, timeouts and dismissals never authorize. */
+export function requestDesktopReply(code, { report = () => {}, run = spawnSync, platform = process.platform, live = shouldSendLiveOperatorAlert() } = {}) {
+  if (!live || platform !== 'darwin' || !/^\d{6}$/.test(code)) return null;
+  try {
+    const result = run('terminal-notifier', [
+      '-title', 'Present • Pause preflight until manually enabled?',
+      '-group', 'present-preflight-approval',
+      '-reply', 'Type the six digits to approve',
+      '-timeout', '300', '-sound', 'Ping',
+    ], {
+      input: `Hover → Reply → enter ${code}. Keep all harnesses paused until you enable them.\n`,
+      encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'], timeout: 305000,
+    });
+    const answer = String(result.stdout || '').trim();
+    if (result.status === 0 && /^\d{6}$/.test(answer)) return answer;
+    report(['@CLOSED', '@ACTIONCLICKED', '@TIMEOUT'].includes(answer) ? answer : 'notifier status ' + (result.status ?? result.error?.code ?? 'unknown'));
+  } catch { report('notifier unavailable'); }
+  return null;
+}
+
+/** The incident owner sends one clickable banner. Never send a parallel Script Editor alert. */
+export function notifyPreflightSwitchEvent({ title, message, severity = 'high' } = {}, {
+  live = shouldSendLiveOperatorAlert(), run = spawnSync,
+} = {}) {
+  if (!live) return { sent: false, skipped: 'test-env' };
   let alertsSent = false;
-  if (process.platform === 'darwin') {
-    try {
-      const safeTitle = String(title || 'Present Preflight').replace(/["\\]/g, "'").slice(0, 80);
-      const safeMsg = String(message || '').replace(/["\\]/g, "'").replace(/\s+/g, ' ').slice(0, 220);
-      const r = spawnSync('osascript', ['-e', `display notification "${safeMsg}" with title "${safeTitle}" sound name "Ping"`], {
-        stdio: 'ignore',
-        timeout: 2500,
-      });
-      desktopSent = r.status === 0;
-    } catch { /* best effort */ }
-  }
   try {
     const cliBin = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'bin', 'total-recall.mjs');
-    const r = spawnSync(process.execPath, [
+    const r = run(process.execPath, [
       cliBin, 'alerts', 'send',
       '--title', String(title || 'Present Preflight'),
       '--message', String(message || ''),
@@ -169,11 +199,11 @@ export function notifyPreflightSwitchEvent({ title, message, severity = 'high' }
     ], { stdio: 'ignore', timeout: 5000 });
     alertsSent = r.status === 0;
   } catch { /* best effort */ }
-  return { sent: desktopSent || alertsSent, desktopSent, alertsSent };
+  return { sent: alertsSent, alertsSent };
 }
 
 /** The one-line notice every gate call prints while the operator switch is on. */
 export function disabledNotice(state) {
-  const until = state?.expiresAt ? ` until ${state.expiresAt}` : '';
-  return `TR-PREFLIGHT gate is disabled by the operator${state?.reason ? ` (${state.reason})` : ''}${until}; allowing this call. Re-enable with: total-recall preflight enable`;
+  const until = state?.expiresAt ? ` until ${state.expiresAt}` : ' until manually enabled';
+  return `TR-PREFLIGHT gate is disabled by the operator${state?.reason ? ` (${state.reason})` : ''}${until}; allowing this call. Re-enable with present preflight enable`;
 }

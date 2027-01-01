@@ -409,6 +409,19 @@ export function interpolateBrandText(text, brand = DEFAULT_BRAND) {
   ));
 }
 
+// Render instructional copy only. Machine IDs, paths, evidence, and the
+// literal naming prohibition must retain their original spelling.
+export function renderGuidance(text, brand = DEFAULT_BRAND) {
+  const { cliCommand, displayName, homeName } = brandTokens(brand);
+  return interpolateBrandText(text, brand).split('\n').map(line => {
+    if (/\bnever use (?:the legacy names|Total Recall)\b/i.test(line)) return line;
+    return line.replace(/\bTotal Recall\b/g, () => displayName)
+      .replace(/\bVibeBrain Remote\b/g, () => homeName)
+      .replace(/^## Skill: total-recall(?= )/, () => '## Skill: ' + displayName)
+      .replace(/(?<![\w./:-]|export |--skill )total-recall(?= +[a-zA-Z-])/g, () => cliCommand);
+  }).join('\n');
+}
+
 export function buildAckCommand(brand = DEFAULT_BRAND) {
   const cli = ID_RE.test(String(brand?.cliCommand || '').trim()) ? brand.cliCommand.trim() : DEFAULT_BRAND.cliCommand;
   return `${cli} tr-preflight --ack --task "<task>" --action read,edit,test`;

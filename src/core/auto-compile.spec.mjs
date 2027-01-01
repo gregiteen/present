@@ -116,6 +116,28 @@ describe('autoCompileSurfaces writes the surface where the harness reads it', ()
     const compileProjects = vi.fn().mockResolvedValue(failures);
     expect(await autoCompileSurfaces({ layer: 'global', semantic: false, silent: true }, { compile, compileProjects })).toBe(expected);
     expect(compileProjects).toHaveBeenCalledOnce();
+    expect(compileProjects).toHaveBeenCalledWith({ silent: true });
+  });
+
+  it('suppresses stdout and fanout banners automatically when --json is active in process.argv', async () => {
+    process.env.AGENT_DIR = path.join(root, '.agent');
+    process.env.TR_COMPILE_PROJECTS = '1';
+    const prevArgv = process.argv;
+    process.argv = [...prevArgv, '--json'];
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const compile = vi.fn().mockResolvedValue({ skipped: false });
+      const compileProjects = vi.fn().mockResolvedValue(0);
+      expect(await autoCompileSurfaces({ layer: 'global', semantic: false, silent: false }, { compile, compileProjects })).toBe(true);
+      expect(logSpy).not.toHaveBeenCalled();
+      expect(errSpy).not.toHaveBeenCalled();
+      expect(compileProjects).toHaveBeenCalledWith({ silent: true });
+    } finally {
+      process.argv = prevArgv;
+      logSpy.mockRestore();
+      errSpy.mockRestore();
+    }
   });
 
 });

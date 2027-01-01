@@ -296,7 +296,7 @@ fs.renameSync(statusFile + '.tmp', statusFile);
  * A global compile takes minutes, so it runs in the background; its exit code and
  * output are recorded, and the next `command` call reports a failure.
  */
-export function recompileSurfaces(isGlobal) {
+export function recompileSurfaces(isGlobal, { silent = process.argv.includes('--json') } = {}) {
   if (process.env.TR_COMMAND_NO_COMPILE === '1' || !process.argv[1]) return;
   try {
     const { status, log } = compileRecordPaths(isGlobal);
@@ -304,7 +304,9 @@ export function recompileSurfaces(isGlobal) {
     fs.mkdirSync(path.dirname(log), { recursive: true });
     const child = spawn(process.execPath, ['-e', COMPILE_RECORDER, process.argv[1], isGlobal ? '--global' : '--project', status, log], { detached: true, stdio: 'ignore' });
     child.unref();
-    console.log(`  ⏳ Instruction surfaces recompiling in the background (command list updated). Outcome: ${status}`);
+    if (!silent) {
+      console.log(`  ⏳ Instruction surfaces recompiling in the background (command list updated). Outcome: ${status}`);
+    }
   } catch (error) {
     console.warn(`  ⚠️  Command saved, but surface recompile failed to start: ${error.message}`);
     process.exitCode = 1;

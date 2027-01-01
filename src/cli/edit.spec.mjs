@@ -213,6 +213,19 @@ describe('edit command', () => {
     expect(process.exitCode).toBe(1);
     expect(fs.readFileSync(path.join(vaultDir, 'anti-patterns', `${baseNode.slug}.md`), 'utf8')).toBe(before);
   });
+
+  it('PF-RULES-GUARD-01: refuses an edit whose body duplicates another active rule', async () => {
+    writeRule('anti-patterns-other99', 'Keep Present Home reserved strictly for operator alerts and requested artifacts.');
+    const before = fs.readFileSync(path.join(vaultDir, 'anti-patterns', `${baseNode.slug}.md`), 'utf8');
+    await edit([
+      baseNode.slug,
+      'Keep VibeBrain Remote reserved strictly for operator alerts and requested artifacts.',
+      '--global',
+      '--no-compile',
+    ]);
+    expect(process.exitCode).toBe(1);
+    expect(fs.readFileSync(path.join(vaultDir, 'anti-patterns', `${baseNode.slug}.md`), 'utf8')).toBe(before);
+  });
 });
 
 describe('parseEditArgs --superseded-by', () => {

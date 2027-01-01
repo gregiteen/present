@@ -165,7 +165,12 @@ describe('the gate survives a broken owner plugin (it can never lock out its own
     expect(hook(raw, receiptRepo).code).toBe(2);
     expect(json('report').adapters.map(a => a.effective)).toEqual(['live-unverified', 'not-installed']);
     try {
-      expect(cli('disable', '--reason', 'fixture').code).toBe(0);
+      expect(cli('disable', '--reason', 'fixture', '--until-enabled', '--ttl-minutes', '1').code).toBe(1);
+      expect(cli('disable', '--reason', 'fixture', '--ttl-minutes').code).toBe(1);
+      expect(cli('disable', '--reason', 'fixture', '--ttl-minutes', '1').code).toBe(0);
+      expect(json('status').expiresAt).toBeTruthy();
+      expect(cli('disable', '--reason', 'fixture', '--until-enabled').code).toBe(0);
+      expect(json('status')).not.toHaveProperty('expiresAt');
       expect(JSON.parse(hook(raw, receiptRepo).out)).toMatchObject({ decision: 'allow', rule: 'operator-switch' });
       const report = json('report');
       expect(report.operator).toMatchObject({ disabled: true, reason: 'fixture' });
@@ -251,6 +256,12 @@ describe('total-recall preflight remind (prompt hooks never block the human)', (
     expect(structured.hookSpecificOutput).toMatchObject({ hookEventName: 'UserPromptSubmit' });
     expect(structured.hookSpecificOutput.additionalContext).toContain('## Prompt memory');
   });
+  it('delivers only the receipt reminder when an acknowledgment will load context', () => {
+    const input = JSON.stringify({ hookEventName: 'UserPromptSubmit', prompt: 'Turn off the broken preflight', cwd: bare });
+    const structured = JSON.parse(remind(input, bare, ['--json']).out);
+    expect(structured.hookSpecificOutput.additionalContext).toContain('TR-PREFLIGHT FAILED');
+    expect(structured).not.toHaveProperty('memory');
+  });
 });
 
 describe('total-recall preflight check and the tr-preflight alias', () => {
@@ -295,16 +306,16 @@ describe('total-recall preflight check and the tr-preflight alias', () => {
     const r = run(['preflight', 'check', '--json'], { cwd: repo });
     expect(JSON.parse(r.out)).toMatchObject({ ok: true, task: 'spec' });
   });
-  it.each(['--off', '--remove'])('has no off switch: install %s refuses', (off) => {
+  it.each(['--off', '--remove'])('keeps hooks installed and explains the operator pause: install %s refuses', (off) => {
     const r = run(['preflight', 'install', off], { cwd: repo });
     expect(r.code).toBe(1);
-    expect(r.err).toMatch(/no off switch/);
+    expect(r.err).toContain("present preflight request-disable --until-enabled");
   });
 
   it('install --help prints usage and performs nothing', () => {
     const r = run(['preflight', 'install', '--help'], { cwd: repo });
     expect(r.code).toBe(0);
-    expect(r.out).toMatch(/Usage: total-recall preflight/);
+    expect(r.out).toMatch(/Usage: present preflight/);
     expect(r.out).not.toMatch(/Installed preflight gate/);
   });
 
@@ -869,7 +880,7 @@ describe('an agent is not bound to one repo', () => {
       const told = gate(child, { ...READ, session_id: 'borrower' });
       expect(told.code).toBe(0);
       expect(told.answer.warned).toEqual(['arrival']);
-      expect(told.answer.warning).toContain(`cd ${parent} && total-recall context`);
+      expect(told.answer.warning).toContain(`cd ${parent} && present context`);
       expect(gate(child, { ...READ, session_id: 'borrower' }).answer.warned).toBeUndefined();
       expect(gate(parent, { ...READ, session_id: 'borrower' }).answer.warned).toBeUndefined();
       expect(gate(child, { ...WORK, session_id: 'borrower' }).answer.rule).toBe('arrival');
@@ -906,18 +917,18 @@ describe('an agent is not bound to one repo', () => {
       expect(told.code).toBe(0);
       expect(told.answer.warned).toEqual(['arrival']);
       expect(told.answer.warning).toContain(other);
-      expect(told.answer.warning).toContain(`cd ${other} && total-recall context`);
+      expect(told.answer.warning).toContain(`cd ${other} && present context`);
       expect(gate(other, { ...READ, session_id: 'visitor' }).answer.warned).toBeUndefined();
     });
     it('denies working tools there until the session has that brain\'s capsule, however often it was told', () => {
       ackIn(first, 'worker');
-      const use = `cd ${other} && total-recall context "spec" --action read,edit,test`;
+      const use = `cd ${other} && present context "spec" --action read,edit,test`;
       for (const call of [WORK, { tool: 'shell', command: `cd ${other} && ls` }, { tool: 'mcp' }, WORK]) {
         const denied = gate(other, { ...call, session_id: 'worker' });
         expect(denied.code, JSON.stringify(call)).toBe(2);
         expect(denied.answer.rule).toBe('arrival');
-        expect(denied.answer.reason).toContain(`cd ${other} && total-recall context`);
-        expect(denied.err).toContain(`cd ${other} && total-recall context`);
+        expect(denied.answer.reason).toContain(`cd ${other} && present context`);
+        expect(denied.err).toContain(`cd ${other} && present context`);
       }
       // What clears it is never denied, and neither is reading or looking things up.
       expect(gate(first, { tool: 'shell', command: use, session_id: 'worker' }).code).toBe(0);
@@ -1290,12 +1301,12 @@ describe('the gate holds a skill until its rules were delivered (R-RB10)', () =>
     enter('caller');
     const denied = gate({ ...MESH, session_id: 'caller' });
     expect(denied.code).toBe(2);
-    expect(denied.answer).toMatchObject({ decision: 'deny', rule: 'skill-rules:mesh', fix: 'total-recall context --skill mesh' });
-    expect(denied.err).toContain('total-recall context --skill mesh');
+    expect(denied.answer).toMatchObject({ decision: 'deny', rule: 'skill-rules:mesh', fix: 'present context --skill mesh' });
+    expect(denied.err).toContain('present context --skill mesh');
     expect(gate({ tool: 'shell', command: 'total-recall mesh --help', session_id: 'caller' }).code).toBe(0);
     expect(gate({ tool: 'shell', command: 'total-recall plugin library', session_id: 'caller' }).code).toBe(0);
     expect(gate({ ...WORK, session_id: 'caller' }).code).toBe(0);
-    const deliver = gate({ tool: 'shell', command: 'total-recall context --skill mesh', session_id: 'caller' });
+    const deliver = gate({ tool: 'shell', command: 'present context --skill mesh', session_id: 'caller' });
     expect(deliver.code).toBe(0);
     // The gate tells the command which session it is, which is how the delivery gets recorded.
     expect(takeCaller(repo, 'context', { args: ['--skill', 'mesh'], home })).toBe('caller');
@@ -1315,9 +1326,9 @@ describe('the gate holds a skill until its rules were delivered (R-RB10)', () =>
     expect(gate({ tool: 'read', path: path.join(repo, '.agent/skills/plugin/SKILL.md'), session_id: 'reader' }).code).toBe(0);
     expect(skillRuleState(repo, 'reader', { home }).loaded.plugin).toBeGreaterThan(0);
     const held = gate({ ...WORK, session_id: 'reader' });
-    expect(held.answer).toMatchObject({ decision: 'deny', rule: 'skill-rules:plugin', fix: 'total-recall context --skill plugin' });
+    expect(held.answer).toMatchObject({ decision: 'deny', rule: 'skill-rules:plugin', fix: 'present context --skill plugin' });
     expect(gate({ tool: 'read', path: 'a', session_id: 'reader' }).code).toBe(0);
-    expect(gate({ tool: 'shell', command: 'total-recall context --skill plugin', session_id: 'reader' }).code).toBe(0);
+    expect(gate({ tool: 'shell', command: 'present context --skill plugin', session_id: 'reader' }).code).toBe(0);
     recordSkillRuleDelivery(repo, 'reader', { plugin: 'p1' }, { home });
     expect(gate({ ...WORK, session_id: 'reader' }).code).toBe(0);
   });
@@ -1546,7 +1557,7 @@ describe('Antigravity non-truncating paged tr-preflight delivery (real process)'
         env,
         input: JSON.stringify({
           tool: 'shell',
-          command: `cd ${siblingRepo} && total-recall context "arrival task" --action read,edit,test`,
+          command: `cd ${siblingRepo} && present context "arrival task" --action read,edit,test`,
           cwd: siblingRepo,
           conversationId: session,
         }),

@@ -58,7 +58,8 @@ export function renderTaskEvidence(item) {
 
 export async function retrieveTaskKnowledge({ query, nodes = [], derivedDir, indexScopes,
   projectRoot = process.cwd(), actions = [], semantic = true, budget = 1200, limit = 6,
-  minLexicalOverlap = 0, excludeGlobalRepoSync = false, embedding = getEmbedding, loadIndex = loadEmbeddingsIndex,
+  minLexicalOverlap = 0, requireLexicalOverlap = false, excludeGlobalRepoSync = false,
+  embedding = getEmbedding, loadIndex = loadEmbeddingsIndex,
   providers = retrievePluginContext, includeVault = true, includeProviders = true } = {}) {
   const matchers = taskMatchers(query);
   if (!matchers.length) return { contributions: [], summary: { mode: 'none', selected: 0, diagnostics: [], coverage: [] }, queryVector: null };
@@ -98,7 +99,8 @@ export async function retrieveTaskKnowledge({ query, nodes = [], derivedDir, ind
     const similarity = valid ? cosineSimilarity(queryVec, vec) : 0;
     const baseScore = valid ? Math.max(0, similarity) * .75 + lexical * .25 : lexical * .7;
     const score = isActiveProjectNode(node.slug) ? baseScore + 0.15 : baseScore;
-    return { node, layer, body, score, relevant: lexical >= minLexicalOverlap && lexical > 0 || similarity >= .35 };
+    const hasLexicalMatch = lexical >= minLexicalOverlap && lexical > 0;
+    return { node, layer, body, score, relevant: hasLexicalMatch || (!requireLexicalOverlap && similarity >= .35) };
   }).filter(row => row.relevant).sort((a, b) => b.score - a.score || a.node.slug.localeCompare(b.node.slug));
   const evidence = candidates.slice(0, 4).map(row => ({ id: `vault:${row.layer}:${row.node.slug}`, provider: 'vault', title: row.node.title || row.node.slug,
     score: row.score, ...extractTaskPassage(row.body, query), source: vaultEvidenceSource(row.node, row.layer, row.body) }));

@@ -149,7 +149,7 @@ describe('context delivers skill rules (R-RB10)', () => {
     expect(output).toContain('Preserve records.');
     expect(output).not.toContain('Declare real operations.');
     expect(output).toContain('Skill rules, not in this capsule: plugin 1.');
-    expect(output).toContain('total-recall context --skill <id>');
+    expect(output).toContain('present context --skill <id>');
     expect(receipts.index.at(-1)).toEqual({ plugin: { count: 1, hash: expect.stringMatching(/^[0-9a-f]{16}$/) } });
   });
   it('says nothing about skill rules when there are none', async () => {
@@ -255,7 +255,7 @@ describe('context delivers skill rules (R-RB10)', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
       await context(['preload', '--help']);
-      expect(log.mock.calls.at(-1)[0]).toContain('Usage: total-recall context preload');
+      expect(log.mock.calls.at(-1)[0]).toContain('Usage: present context preload');
 
       await context(['deployment', '--action', 'read', '--progressive', '--cursor', 'cursor_test01', '--format', 'json']);
       const s0 = JSON.parse(log.mock.calls.at(-1)[0]);

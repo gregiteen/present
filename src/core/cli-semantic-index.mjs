@@ -476,6 +476,11 @@ const vocabulary = new Map([
   ['total-recall preflight status', 'is preflight enabled disabled paused switch status'],
 ]);
 
+const operationIntents = new Map([
+  ['total-recall auth secret-list', /\b(?:saved|stored|encrypted)\b[^.!?]{0,65}\b(?:credentials?|secrets?|api keys?)\b/i],
+  ['total-recall auth secret-rotate', /\b(?:rotate|replace|update|change)\b[^.!?]{0,65}\b(?:credentials?|secrets?|api keys?)\b/i],
+]);
+
 /** Compute a deterministic content hash for a harvested CLI verb. */
 export function hashVerb(verb) {
   const { embedding, hash, ...metadata } = verb;
@@ -761,7 +766,7 @@ export async function queryCliSemanticIndex(query, {
   embed = getEmbedding,
   harvest = harvestAllCliVerbsWithProviders,
 } = {}) {
-  const cleanQuery = String(query || '').trim().toLowerCase();
+  const cleanQuery = String(query || '').trim().toLowerCase().replace(/^present\s+/, 'total-recall ');
   const indexData = loadCliSemanticIndex(derivedDir);
   const cached = new Map((Array.isArray(indexData?.verbs) ? indexData.verbs : []).map(verb => [verb.id, verb]));
   let verbs = (await harvest({ projectRoot })).map(verb => {
@@ -960,8 +965,10 @@ export async function queryCliSemanticIndex(query, {
     // Give complete owner matches equal lexical and semantic weight.
     const vectorWeight = ownerMatch ? 0.5 : 0.65;
     const hybridScore = usesVector ? vectorWeight * vecSim + (1 - vectorWeight) * textScore : textScore;
+    const intentMatch = operationIntents.get(verb.verb)?.test(cleanQuery);
+    const score = intentMatch ? Math.max(hybridScore, 0.94) : hybridScore;
 
-    if (hybridScore >= minScore) {
+    if (score >= minScore) {
       scored.push({
         ...verb,
         embedding: undefined,
@@ -973,9 +980,9 @@ export async function queryCliSemanticIndex(query, {
         description: verb.description,
         usage: verb.usage,
         effect: verb.effect,
-        matchReason: exactVerb ? 'exact command' : exactName ? 'exact name'
+        matchReason: exactVerb ? 'exact command' : exactName ? 'exact name' : intentMatch ? 'operation intent'
           : nsHit && cmdHit ? 'namespace and operation' : usesVector && vecSim > textScore ? 'semantic similarity' : 'keyword overlap',
-        score: Number(hybridScore.toFixed(3)),
+        score: Number(score.toFixed(3)),
         vectorScore: usesVector ? Number(vecSim.toFixed(3)) : null,
         textScore: Number(textScore.toFixed(3))
       });

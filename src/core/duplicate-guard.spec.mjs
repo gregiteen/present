@@ -151,4 +151,95 @@ describe('duplicate-guard (Hermes Fail-Closed Memory Gatekeeper)', () => {
     const res = checkDuplicateRule(candidateFact, { vaultDir, derivedDir, projectRoot: tmpDir });
     expect(res.isDuplicate).toBe(false);
   });
+
+  it('PF-RULES-GUARD-01: detects legacy brand-alias duplicates (Total Recall / VibeBrain Remote vs Present / Present Home)', () => {
+    fs.writeFileSync(
+      path.join(vaultDir, 'invariants', 'present-ui-boundary.md'),
+      [
+        '---',
+        'type: memory',
+        'slug: present-ui-boundary',
+        'category: invariants',
+        'title: Present Home clean substrate',
+        'status: active',
+        'schema_version: 2',
+        '---',
+        'Always use the present CLI and keep Present Home reserved strictly for operator alerts and requested artifacts.',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const legacyCandidate = {
+      category: 'invariants',
+      slug: 'legacy-rewording',
+      title: 'VibeBrain Remote clean substrate',
+      body: 'Always use the total-recall CLI and keep VibeBrain Remote reserved strictly for operator alerts and requested artifacts.',
+    };
+
+    const res = checkDuplicateRule(legacyCandidate, { vaultDir, derivedDir, projectRoot: tmpDir });
+    expect(res.isDuplicate).toBe(true);
+    expect(res.matchedNode.slug).toBe('present-ui-boundary');
+    expect(res.similarity).toBe(1.0);
+  });
+
+  it('PF-RULES-GUARD-01: detects duplicates matching an existing rule x_context_concise.directive across global and project vaults', () => {
+    const globalVaultDir = path.join(tmpDir, 'global-vault');
+    fs.mkdirSync(path.join(globalVaultDir, 'invariants'), { recursive: true });
+    fs.writeFileSync(
+      path.join(globalVaultDir, 'invariants', 'global-ssss-ssot.md'),
+      [
+        '---',
+        'type: memory',
+        'slug: global-ssss-ssot',
+        'category: invariants',
+        'title: SSSS SSOT contract',
+        'status: active',
+        'schema_version: 2',
+        'x_context_concise:',
+        '  directive: "Mutate canonical state exclusively through SSSS VFS operations; treat SQLite databases strictly as disposable projections."',
+        '---',
+        'Across every repository, plugin, and deployed runtime service in the portfolio, canonical state lives only in SSSS VFS documents and append-only event chains, never in ad-hoc relational tables or unvalidated local files.',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const conciseCandidate = {
+      category: 'invariants',
+      slug: 'project-ssss-copy',
+      title: 'Short SSSS rule',
+      body: 'Mutate canonical state exclusively through SSSS VFS operations; treat SQLite databases strictly as disposable projections.',
+    };
+
+    const res = checkDuplicateRule(conciseCandidate, { vaultDir, globalVaultDir, derivedDir, projectRoot: tmpDir });
+    expect(res.isDuplicate).toBe(true);
+    expect(res.matchedNode.slug).toBe('global-ssss-ssot');
+    expect(res.similarity).toBe(1.0);
+  });
+
+  it('PF-RULES-GUARD-01: importRuleFiles skips files that duplicate an active vault rule when force is false', async () => {
+    const { importRuleFiles } = await import('./import-rules.mjs');
+    const ruleFile = path.join(tmpDir, 'CLAUDE.md');
+    fs.writeFileSync(
+      ruleFile,
+      'Search current official documentation before using APIs, especially model APIs. Never hardcode model names.\n',
+      'utf8',
+    );
+
+    const outcome = await importRuleFiles(
+      [{
+        filename: 'CLAUDE.md',
+        label: 'Claude Code rules',
+        ide: 'claude',
+        absolutePath: ruleFile,
+        size: 110,
+        slug: 'imported-rules-claude-md-123456',
+        alreadyImported: false,
+      }],
+      { force: false, vaultDir },
+    );
+
+    expect(outcome.imported.length).toBe(0);
+    expect(outcome.skipped.length).toBe(1);
+    expect(outcome.skipped[0].reason).toContain('duplicate of invariants-530a41b1');
+  });
 });

@@ -9,27 +9,34 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { bundledSkillManifest } from 'tr-plugin-skill-manager/bundled-skills';
-import { replaceFirstManagedInjectionBlock, heuristicCompact, buildRulesBlock, extractWikilinks, mergeGlobalRuleNodes, isSurfaceCodeStale, compileSurface, selectTier1Rules } from './surface.mjs';
+import { injectDirectives, replaceFirstManagedInjectionBlock, heuristicCompact, buildRulesBlock, extractWikilinks, mergeGlobalRuleNodes, isSurfaceCodeStale, compileSurface, selectTier1Rules } from './surface.mjs';
 import { ruleFingerprint, conciseSourceHash } from './context-policy.mjs';
 
 const coreSrcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function expectStartupRouting(text) {
-  expect(text).toContain('Main Chat stays with the user and owns the plan and its dependencies.');
-  expect(text).toContain('For every job submission, use `present meta-harness orchestrate "<task>" --execute --json`.');
-  expect(text).toContain('Send one coherent task brief with its context and constraints, without harness or model pins.');
-  expect(text).not.toContain('default to hybrid');
-  expect(text).not.toMatch(/meta-harness route/);
-  expect(text).toContain('Decision selects the harness and model from available evidence.');
-  expect(text).toContain('Watch and manage jobs, and check their evidence.');
-  expect(text).toContain('Manage PRs and landing branches through checks, review, fixes, and authorized landing.');
-  expect(text).toContain('Verify and report closure.');
-  expect(text).toContain('A Metaharness worker executes its assignment directly to avoid recursive dispatch.');
-  expect(text).toContain('Whenever you find a problem, run `present flag "<problem and evidence>" [--fix "<suggested fix>"]` from the owning registered repository checkout.');
-  expect(text).toContain('The CLI records that checkout path so the follow-up can run after a temporary worktree is removed.');
-  expect(text).toContain('The Lesson Review follow-up queue sends the problem to Metaharness for investigation and repair.');
-  expect(text).not.toMatch(/Do the work yourself|outside your current (scope|task)/);
+  expect(text).toContain('present project-manager context');
+  expect(text).toContain('present project-manager run');
+  expect(text).toContain('present project-manager log');
+  expect(text).toContain('perform authorized work directly');
+  expect(text).not.toContain('meta-harness orchestrate');
+  expect(text).not.toContain('Whenever you find a problem, run');
 }
+
+it('repairs repeated managed blocks across brands without dropping authored content', () => {
+  const header = '---\ntitle: My repo\n---\n';
+  const old = injectDirectives('', 'stale', { cliCommand: 'old' });
+  const input = header + old + 'First note\n' + old + 'Second note\n';
+  const output = injectDirectives(input, 'current');
+  expect(output.startsWith(header)).toBe(true);
+  expect(output.match(/BEGIN INJECTED ACTIVE DIRECTIVES/g)).toHaveLength(1);
+  expect(output).not.toContain('stale');
+  expect(output).toContain('First note');
+  expect(output).toContain('Second note');
+  expect(injectDirectives(output, 'current')).toBe(output);
+  const broken = old.split('stale')[0] + 'Keep this note\n' + old;
+  expect(injectDirectives(broken, 'current')).toContain('Keep this note');
+});
 
 it('includes the routing policy in bootstrap instructions', async () => {
   expectStartupRouting(await buildRulesBlock(null, [], { bootstrap: true }));

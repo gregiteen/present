@@ -15,7 +15,7 @@ import { collectEmergencyAttention } from './operational-attention.mjs';
 import { retrievePluginAttention } from './local-attention.mjs';
 import { effectiveLessonAttention } from './lesson-attention.mjs';
 import { presentAttention } from './present-attention.mjs';
-import { resolveCliBrand } from './brand-identity.mjs';
+import { renderGuidance, resolveCliBrand } from './brand-identity.mjs';
 
 // ─── Token Budget Defaults ──────────────────────────────────────────────────
 
@@ -190,7 +190,9 @@ export async function compileContext({
   }));
   // Under pressure retain one sourced passage and leave the rest available via recall.
   // Never trim rules, skill text, project state or live operational attention.
-  const underPressure = estimateTokens(selected.map(n => renderRule(n)).join('\n\n---\n\n')) >= b.total;
+  const brand = resolveCliBrand({ cwd: projectRoot });
+  const guidance = text => renderGuidance(text, brand);
+  const underPressure = estimateTokens(selected.map(n => guidance(renderRule(n))).join('\n\n---\n\n')) >= b.total;
   const hasProjectScope = Boolean(includeLocalAttention && !globalScope && indexScopes?.some(scope => scope.layer === 'project'));
 
   const ruleOrderPromise = stage !== null
@@ -230,7 +232,7 @@ export async function compileContext({
   const byId = new Map(selected.map(node => [`${node._layer || 'project'}:${node.slug}`, node]));
   const rules = ordered.order.map(item => byId.get(item.id)).filter(Boolean);
   const required = rules.map(n => ({ id: `${n._layer || 'project'}:${n.slug}`, required: true,
-    text: renderRule(n) }));
+    text: guidance(renderRule(n)) }));
 
   // CLI Semantic Index recommendations: top task-matched runnable CLI verbs
   let cliVerbContribution = null;
@@ -252,10 +254,11 @@ export async function compileContext({
         cliVerbContribution = { id: 'cli:guidance', required: false, text: '### CLI guidance\n' + guidance };
         knowledge.summary.commandReferences = { count: 0, mode: 'guidance' };
       } else if (matchedVerbs.length > 0) {
+        const cli = brand.cliCommand;
         const verbLines = matchedVerbs.map(verb => {
           const description = String(verb.description || '').replace(/\s+/g, ' ').trim();
           const brief = description.length <= 120 ? description : description.slice(0, 120).replace(/\s+\S*$/, '…');
-          return `- \`${verb.verb}\`${brief ? ` — ${brief}` : ''}`;
+          return `- \`${verb.verb.replace(/^total-recall(?=\s|$)/, cli)}\`${brief ? ` — ${brief}` : ''}`;
         });
         const mode = matchedVerbs.some(verb => Number.isFinite(verb.vectorScore)) ? 'hybrid' : 'lexical';
         cliVerbContribution = {
@@ -279,7 +282,7 @@ export async function compileContext({
     supporting.push({
       id: 'vi:assumption-check-hint',
       required: false,
-      text: `### Assumption & cutoff verification\nVerify runtime, launch, or mesh assumptions deterministically via \`total-recall correct-my-assumptions --repo ${path.basename(projectRoot)}\` and inspect shared verified facts via \`total-recall verifiable-intelligence facts\`.`,
+      text: `### Assumption & cutoff verification\nVerify runtime, launch, or mesh assumptions deterministically via \`${brand.cliCommand} correct-my-assumptions --repo ${path.basename(projectRoot)}\` and inspect shared verified facts via \`${brand.cliCommand} verifiable-intelligence facts\`.`,
     });
   }
   // Read the selected brain on every delivery. Alert data never participates in
@@ -306,6 +309,7 @@ export async function compileContext({
     instructions.unshift({ id: 'skill:installed:total-recall', required: true,
       text: `## Skill: total-recall (installed)\n\n${skillSelection.installedMain}` });
   }
+  for (const item of instructions) item.text = guidance(item.text);
   if ((stage === null || stage === 0) && skillSelection?.status === 'unavailable') {
     supporting.push({ id: 'skill-manager:unavailable', text: `Skill Manager could not resolve task skills. ${skillSelection.detail}` });
   }
@@ -339,11 +343,11 @@ export async function compileContext({
   // A one-line status of the background review and how to use it, so the agent knows a review
   // is running and can flag a problem without leaving the repository.
   if ((stage === null || stage === 0) && lessonReview) {
-    const metaharnessPaused = metaharness?.state === 'paused';
+    const metaharnessPaused = Boolean(metaharness && metaharness.state !== 'enabled');
     const state = lessonReview.state === 'paused'
       ? 'paused'
       : metaharnessPaused
-        ? 'inactive (Metaharness paused)'
+        ? 'inactive (Metaharness unavailable)'
         : lessonReview.state === 'held'
           ? `held until ${lessonReview.heldUntil}`
           : 'running';
@@ -351,8 +355,8 @@ export async function compileContext({
       id: 'lesson-review:status',
       retain: true,
       text: `## Lesson Review: ${state} — ` + (
-        state === 'paused' || metaharnessPaused
-          ? 'Automatic review is not running; fix problems you find directly in the owning repository and verify them yourself (flags may still be recorded with `present flag`).'
+        state !== 'running' || metaharnessPaused
+          ? 'Work directly in the owning repository. Verify the fix and record it with `present project-manager log`. Do not flag or dispatch.'
           : 'Flag problems with `present flag "<problem and evidence>" [--fix "<suggested fix>"]` from this repository checkout; it records the checkout path and queues the fix.'
       ),
     });
@@ -556,7 +560,7 @@ export async function compileContext({
  * model context. This plans delivery without issuing an acknowledgment or changing gate state.
  * Replace requires a clean trusted context. Sending the replacement into old history is unsafe.
  */
-export function planInstructionDelivery(current, { session, generation, retained } = {}) {
+export function planInstructionDelivery(current, { session, generation, retained, orderIndependent = false } = {}) {
   const { scope, instructions, supporting } = current;
   const revisions = instructions.map(({ id, revision }) => ({ id, revision }));
   const unique = new Set(revisions.map(({ id }) => id));
@@ -573,6 +577,17 @@ export function planInstructionDelivery(current, { session, generation, retained
       !Array.isArray(retained.instructions)) return delivery('replace', instructions);
 
   const prior = retained.instructions;
+  if (orderIndependent) {
+    // Native acknowledgments rank rules by task relevance. Ranking changes the
+    // display order, so reuse is safe when every retained rule still has the same revision.
+    const currentById = new Map(revisions.map(({ id, revision }) => [id, revision]));
+    if (prior.some(entry => !entry || currentById.get(entry.id) !== entry.revision)) {
+      return delivery('replace', instructions);
+    }
+    const priorIds = new Set(prior.map(({ id }) => id));
+    const additions = instructions.filter(({ id }) => !priorIds.has(id));
+    return delivery(additions.length ? 'append' : 'reuse', additions);
+  }
   // A prefix preserves the exact instruction order the compiler would deliver in a fresh context.
   if (prior.some((entry, index) => !entry || entry.id !== revisions[index]?.id || entry.revision !== revisions[index]?.revision)) {
     return delivery('replace', instructions);

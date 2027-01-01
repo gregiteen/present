@@ -1,3 +1,4 @@
+import { renderGuidance } from '../core/brand-identity.mjs';
 import fs, { existsSync } from 'node:fs';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
@@ -154,7 +155,7 @@ function writeProgressiveCursor(derivedDir, cursorId, data) {
 
 async function runContextPreloadCli(args = []) {
   if (args.includes('--help') || args.includes('-h')) {
-    console.log(`Usage: total-recall context preload [--repo <name>|--all-active] [--action read,edit,test] [--json]
+    console.log(`Usage: present context preload [--repo <name>|--all-active] [--action read,edit,test] [--json]
 Pre-warms binary Float64Array vector sidecars (embeddings-f64-v1.bin), 5-doc Project Manager brief signatures, sourceRevision-bound rules verify receipts, and action rule sets for fast Time-to-Present capsules.`);
     return;
   }
@@ -193,7 +194,7 @@ Pre-warms binary Float64Array vector sidecars (embeddings-f64-v1.bin), 5-doc Pro
     if (!targets.length) targets.push(process.cwd());
   } else if (repo) {
     const resolved = resolveRegisteredRepoRoot(repo);
-    if (!resolved) throw new Error(`Registered repository "${repo}" not found. Run \`total-recall brain list\` to see registered repositories.`);
+    if (!resolved) throw new Error(`Registered repository "${repo}" not found. Run \`present brain list\` to see registered repositories.`);
     targets.push(resolved);
   } else {
     targets.push(process.cwd());
@@ -289,7 +290,7 @@ export function matchRoutedSkills(query, projectRoot, skillIndex = {}, actions =
 export function skillRulesLine(index) {
   const ids = Object.keys(index).sort();
   if (!ids.length) return '';
-  return `Skill rules, not in this capsule: ${ids.map(id => `${id} ${index[id].count}`).join(', ')}. The gate requires a skill's rules before its commands run: total-recall context --skill <id>`;
+  return `Skill rules, not in this capsule: ${ids.map(id => `${id} ${index[id].count}`).join(', ')}. The gate requires a skill's rules before its commands run: present context --skill <id>`;
 }
 
 /**
@@ -307,7 +308,7 @@ function deliverSkillRules(skills, layer, args, targetPath = process.cwd()) {
     const rules = selectSkillRules(curated, [skill], { projectRoot });
     const entry = index[skill];
     console.log(`skill-rules:${skill} rules:${rules.length} tokens:${entry?.tokens || 0}${entry ? ` rules_hash:${entry.hash}` : ''}`);
-    if (rules.length) console.log(`${rules.map(node => renderRule(node)).join('\n\n---\n\n')}\n`);
+    if (rules.length) console.log(`${rules.map(node => renderGuidance(renderRule(node))).join('\n\n---\n\n')}\n`);
     if (entry) delivered[skill] = entry.hash;
   }
   try {
@@ -322,11 +323,11 @@ function takeRepoFlag(args) {
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === '--repo') {
       const val = args[++i];
-      if (!val || val.startsWith('--')) throw new Error('--repo requires a registered repository name. Run `total-recall brain list` to see them.');
+      if (!val || val.startsWith('--')) throw new Error('--repo requires a registered repository name. Run `present brain list` to see them.');
       repo = val;
     } else if (args[i].startsWith('--repo=')) {
       const val = args[i].slice('--repo='.length);
-      if (!val) throw new Error('--repo requires a registered repository name. Run `total-recall brain list` to see them.');
+      if (!val) throw new Error('--repo requires a registered repository name. Run `present brain list` to see them.');
       repo = val;
     } else {
       rest.push(args[i]);
@@ -340,9 +341,9 @@ export default async function context(args = []) {
     return runContextPreloadCli(args.slice(1));
   }
   if (!args.length || args.includes('--help')) {
-    console.log(`Usage: total-recall context "task" [--action edit,test,publish] [--profile full|delta|focused|mesh-worker|audit] [--progressive [--stage 0|1|2] [--cursor <id>]] [--harness ID] [--node ID] [--env KIND] [--budget N] [--format text|json] [--rules-only] [--debug] [--repo <name>] [--project|--global]
-       total-recall context preload [--repo <name>|--all-active] [--action read,edit,test] [--json]   Pre-warm binary vector sidecars, 5-doc project briefs, and rules verify receipts.
-       total-recall context --skill <id>[,<id>] [--repo <name>]   Deliver the rules held for those skills. The gate requires this before a skill's commands run.
+    console.log(`Usage: present context "task" [--action edit,test,publish] [--profile full|delta|focused|mesh-worker|audit] [--progressive [--stage 0|1|2] [--cursor <id>]] [--harness ID] [--node ID] [--env KIND] [--budget N] [--format text|json] [--rules-only] [--debug] [--repo <name>] [--project|--global]
+       present context preload [--repo <name>|--all-active] [--action read,edit,test] [--json]   Pre-warm binary vector sidecars, 5-doc project briefs, and rules verify receipts.
+       present context --skill <id>[,<id>] [--repo <name>]   Deliver the rules held for those skills. The gate requires this before a skill's commands run.
 Delivers each applicable rule as verified concise wording or its full original, with task evidence. Repository context includes explicitly shared global rules. Use --progressive for 3-stage capsules (Stage 0 delivers 100% of applicable required rules + salient Present state; Stage 1 delivers hybrid vault/specialist/CLI deltas; Stage 2 delivers plugin/OpenWiki deltas). Use --global to inspect the global brain. Use --repo <name> to target a registered repository without changing directory. --budget and context_budget are size targets for reporting. Capsules stay ready when they grow past the target. Use compact --expand <slug> to see an original. --debug requires JSON format. Refresh on task, action, project or policy changes.`);
     return;
   }
@@ -351,7 +352,7 @@ Delivers each applicable rule as verified concise wording or its full original, 
   if (repo) {
     const resolved = resolveRegisteredRepoRoot(repo);
     if (!resolved) {
-      throw new Error(`Registered repository "${repo}" not found. Run \`total-recall brain list\` to see registered repositories.`);
+      throw new Error(`Registered repository "${repo}" not found. Run \`present brain list\` to see registered repositories.`);
     }
     targetPath = resolved;
   }
@@ -479,6 +480,7 @@ Delivers each applicable rule as verified concise wording or its full original, 
   }
   const result = await compileContext({ query: effectiveQuery, actions: effectiveActions, nodes, includeKnowledge, budget: { total: budget }, projectRoot, globalScope, consumer: 'cli',
     derivedDir, indexScopes, contributions, versionInputs: surfaceInputsHash({ skillsDir }), skillSelection, routedSkills,
+    ...(receiptMetadata && { knowledgeOptions: { limit: 2, minLexicalOverlap: 0.3, requireLexicalOverlap: true } }),
     includeInstructionDelivery, includeLocalAttention: true, lessonReview, project, metaharness,
     profile, runtimeContext, retainedDelivery, deliverySession: caller || 'cli', deliveryGeneration: '1',
     progressiveStage: progressive ? progressiveStage : null,
@@ -516,7 +518,7 @@ Delivers each applicable rule as verified concise wording or its full original, 
     const deltaTokens = estimateTokens(deltaBody);
     if (format === 'text') {
       const nextHint = result.progressive?.nextStage !== null
-        ? `\n\n---\n\nProgressive capsule: stage ${progressiveStage}/2 delta · cursor:${cursorId} · next: total-recall context ${JSON.stringify(effectiveQuery)} --progressive --stage ${result.progressive.nextStage} --cursor ${cursorId}`
+        ? `\n\n---\n\nProgressive capsule: stage ${progressiveStage}/2 delta · cursor:${cursorId} · next: present context ${JSON.stringify(effectiveQuery)} --progressive --stage ${result.progressive.nextStage} --cursor ${cursorId}`
         : `\n\n---\n\nProgressive capsule: stage 2/2 complete · cursor:${cursorId}`;
       output = `ready:${response.ready} progressive:stage-${progressiveStage} cursor:${cursorId} delta_items:${result.progressive?.deltaCount ?? 0} tokens:${deltaTokens} budget:${budget} rules_hash:${result.stats.rules_hash} version:${result.stats.version}\n${deltaBody || '(no additional unseen context in this stage)'}${nextHint}`;
     } else {
@@ -533,7 +535,7 @@ Delivers each applicable rule as verified concise wording or its full original, 
   } else {
     output = format === 'json' && progressive ? JSON.stringify(response) : renderCapsule(response, format);
     if (progressive && progressiveStage === 0 && format === 'text') {
-      output = `${output}\n\n---\n\nProgressive capsule: stage 0/2 complete (100% required rules delivered) · cursor:${cursorId} · next: total-recall context ${JSON.stringify(effectiveQuery)} --progressive --stage 1 --cursor ${cursorId}`;
+      output = `${output}\n\n---\n\nProgressive capsule: stage 0/2 complete (100% required rules delivered) · cursor:${cursorId} · next: present context ${JSON.stringify(effectiveQuery)} --progressive --stage 1 --cursor ${cursorId}`;
     }
   }
   if(format==='text' && response.fleetRules && response.fleetRules.state!=='current') output += '\n\nPresent-global rules: '+response.fleetRules.state+'; latest authority policy unverified. Last confirmed restrictions retained when available.';

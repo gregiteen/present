@@ -289,7 +289,14 @@ describe('Lesson Review status in the capsule', () => {
   it.each(['running', 'paused'])('reports %s and how to flag', async (state) => {
     const out = await compile({ state });
     expect(out.context).toContain(`## Lesson Review: ${state} —`);
-    expect(out.context).toContain('present flag');
+    if (state === 'running') expect(out.context).toContain('present flag');
+    else expect(out.context).not.toContain('present flag');
+  });
+  it.each(['paused', 'inactive', 'unknown'])('does not route repairs to %s Metaharness', async state => {
+    const out = await compileContext({ nodes: [rule], actions: ['read'], projectRoot: '/project', includeKnowledge: false,
+      metaharness: { state }, lessonReview: { state: 'running' } });
+    expect(out.context).not.toContain('present flag');
+    expect(out.context).toContain('present project-manager log');
   });
   it.each(['enabled', 'paused', 'inactive', 'unknown'])('reports Metaharness %s', async (state) => {
     const out = await compileContext({ nodes: [rule], actions: ['read'], projectRoot: '/project', includeKnowledge: false, metaharness: { state } });

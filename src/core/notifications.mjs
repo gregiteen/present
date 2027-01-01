@@ -43,8 +43,7 @@ function eventOpts(intent) {
 }
 
 /**
- * Sends a macOS desktop notification using terminal-notifier if available,
- * falling back to osascript.
+ * Sends a macOS desktop notification using terminal-notifier with an explicit click target.
  *
  * @param {string} title
  * @param {string} message
@@ -61,8 +60,8 @@ export async function sendSystemNotification(title, message, options = {}) {
   const {
     open,
     sound = 'default',
-    subtitle = 'Total Recall',
-    group = 'total-recall-system',
+    subtitle = 'Present',
+    group = 'present-system',
   } = options;
 
   const cleanMessage = String(message).replace(/[^ -~]/g, '').replace(/["'`$\\]/g, '').slice(0, 200);
@@ -76,29 +75,16 @@ export async function sendSystemNotification(title, message, options = {}) {
     if (cleanSubtitle) args.push('-subtitle', cleanSubtitle);
     if (open) {
       const openTarget = open.startsWith('/') || open.startsWith('~') ? `file://${open}` : open;
-      args.push('-open', openTarget, '-actions', 'Open');
-    }
+      args.push('-open', openTarget);
+    } else args.push('-activate', 'app.present.home');
     if (sound && sound !== 'default') args.push('-sound', sound);
 
     await execFileAsync('terminal-notifier', args, { timeout: 3000 });
     logger.debug('notifications: sent via terminal-notifier', { title });
     return { delivered: true, channel: 'desktop' };
-  } catch {
-    try {
-      const appleScriptParts = [
-        `display notification "${cleanMessage.replace(/"/g, '\\"')}"`,
-        `with title "${cleanTitle.replace(/"/g, '\\"')}"`,
-      ];
-      if (sound && sound !== 'default') {
-        appleScriptParts.push(`sound name "${sound}"`);
-      }
-      await execFileAsync('osascript', ['-e', appleScriptParts.join(' ')], { timeout: 3000 });
-      logger.debug('notifications: sent via osascript', { title });
-      return { delivered: true, channel: 'desktop' };
-    } catch (fallbackErr) {
-      logger.debug('notifications: desktop delivery failed', { err: fallbackErr.message });
-      return { delivered: false, channel: 'desktop', error: fallbackErr.message };
-    }
+  } catch (err) {
+    logger.debug('notifications: desktop delivery failed', { err: err.message });
+    return { delivered: false, channel: 'desktop', error: err.message };
   }
 }
 

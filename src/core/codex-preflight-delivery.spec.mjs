@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { SKILLS, markPrompt, skillHashes, lastSessionAck, lastCapsuleDelivery, sessionReadProjectDocs } from './preflight-receipt.mjs';
-import { startCodexDelivery, beginCodexAcknowledgment, stageCodexAcknowledgment, continueCodexAcknowledgment, confirmCodexAcknowledgment, checkCodexReceipt } from './codex-preflight-delivery.mjs';
+import { startCodexDelivery, beginCodexAcknowledgment, stageCodexAcknowledgment, continueCodexAcknowledgment, confirmCodexAcknowledgment, checkCodexReceipt, planCodexAcknowledgment } from './codex-preflight-delivery.mjs';
 import { planInstructionDelivery } from './context-compiler.mjs';
 import { currentRuleRevision } from './rule-source.mjs';
 
@@ -34,6 +34,27 @@ describe('native Codex acknowledged delivery', () => {
   };
   const confirm = (toolUseId, toolResponse) => confirmCodexAcknowledgment({ session, toolUseId, toolResponse, cwd: root }, opts);
   const check = () => checkCodexReceipt(root, session, opts);
+  it('reuses confirmed rules after a new task changes relevance order', () => {
+    const general = { id: 'general', revision: 'v1', text: 'General rule' };
+    const task = { id: 'task', revision: 'v1', text: 'Task rule' };
+    const original = { scope: root, instructions: [general, task], supporting: '' };
+    const host = { session, generation: 'test-generation' };
+    const first = planInstructionDelivery(original, host);
+    const skills = { startup: 'v1' };
+    const state = { generation: host.generation, receipt: {}, retained: { ...first.receipt, skills } };
+    const reordered = { ...original, instructions: [task, general], supporting: '### CLI guidance\nUse the owning command.' };
+    const plan = current => planCodexAcknowledgment(planInstructionDelivery, current, state, session, skills);
+    expect(plan(reordered)).toMatchObject({ mode: 'reuse', text: '', supporting: reordered.supporting });
+    expect(plan({ ...reordered, instructions: [task, { ...general, revision: 'v2' }] }).mode).toBe('full');
+    expect(plan({ ...reordered, instructions: [task] }).mode).toBe('full');
+    const addition = { id: 'extra', revision: 'v1', text: 'Additional rule' };
+    expect(plan({ ...reordered, instructions: [task, addition, general] })).toMatchObject({ mode: 'append', text: addition.text });
+  });
+  it('delivers command guidance on the first page of a long acknowledgment', () => {
+    const block = stage({ ...begin('guidance'), brief: '### CLI guidance\nUse the owning command.' }, 'á'.repeat(8000));
+    expect(block).toContain('part 1 of 3');
+    expect(block).toContain('Use the owning command.');
+  });
   it('credits a verified project brief only after delivery', () => {
     const block = stage({ ...begin('docs'), brief: '## Project: fixture/PLAN — ready' });
     expect(sessionReadProjectDocs(root, session, opts)).toBe(false);

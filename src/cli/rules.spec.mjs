@@ -17,12 +17,32 @@ let sharedNodes;
 vi.mock('./agent-dir.mjs', () => ({ getBothBrains: () => brains }));
 vi.mock('../core/vault-cache.mjs', () => ({
   getNodes: dir => sharedNodes && dir === '/fixture/global/memory-vault' ? sharedNodes : nodes,
+  invalidate: () => {},
 }));
+let snapshotStub = null;
+let autoCompileStub = null;
+vi.mock('../core/snapshot.mjs', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    createSnapshot: (...args) => (snapshotStub ? snapshotStub(...args) : actual.createSnapshot(...args)),
+  };
+});
+vi.mock('../core/auto-compile.mjs', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    autoCompileSurfaces: (...args) => (autoCompileStub ? autoCompileStub(...args) : actual.autoCompileSurfaces(...args)),
+  };
+});
 vi.mock('../core/surface.mjs', () => ({
   mergeGlobalRuleNodes: (local, global) => [...local, ...global.map(node => ({ ...node, _layer: 'global' }))],
   legacyRuleContributions: () => [],
 }));
-vi.mock('../core/brain-registry.mjs', () => ({ isBrainEnabled: dir => dir !== disabledBrain }));
+vi.mock('../core/brain-registry.mjs', async (importOriginal) => ({
+  ...(await importOriginal()),
+  isBrainEnabled: dir => dir !== disabledBrain,
+}));
 let applicability = { total: 3, reviewed: 0, rules: {} };
 const queued = [];
 vi.mock('../core/rule-applicability-review.mjs', () => ({
@@ -358,5 +378,79 @@ describe('rules CLI', () => {
     expect(writes).toContainEqual(['edit', ['dup-rule', '--status', 'archived', '--project']]);
     const report = JSON.parse(log.mock.calls.flat().join('\n'));
     expect(report.archived).toContain('dup-rule');
+  });
+
+  it('PF-RULES-TOOLS-01: fleet-audit --json and dedupe --json preview cross-brain rule metrics and duplicates', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'rules-fleet-cli-'));
+    try {
+      const tmpGlobal = path.join(tmpRoot, 'global');
+      const tmpBrain = path.join(tmpRoot, 'proj');
+      fs.mkdirSync(path.join(tmpGlobal, 'memory-vault/invariants'), { recursive: true });
+      fs.mkdirSync(path.join(tmpGlobal, 'config'), { recursive: true });
+      fs.writeFileSync(path.join(tmpGlobal, 'config/project-registry.json'), '[]', 'utf8');
+      fs.mkdirSync(path.join(tmpBrain, 'memory-vault/invariants'), { recursive: true });
+      brains = { global: { brainDir: tmpGlobal }, project: { brainDir: tmpBrain, projectRoot: tmpBrain } };
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      await rules(['fleet-audit', '--json']);
+      const auditOut = JSON.parse(log.mock.calls.flat().join('\n'));
+      expect(auditOut.ok).toBe(true);
+      expect(auditOut.totals.brainsScanned).toBe(2);
+
+      log.mockClear();
+      await rules(['dedupe', '--json']);
+      const dedupeOut = JSON.parse(log.mock.calls.flat().join('\n'));
+      expect(dedupeOut.ok).toBe(true);
+      expect(dedupeOut.applied).toBe(false);
+
+      // Verify dedupe --apply --json emits pure single-document JSON on stdout with zero auto-compile banner leak
+      const dupRuleBody = [
+        '---',
+        'type: memory',
+        'slug: dup-a',
+        'category: invariants',
+        'title: dup-a',
+        'status: active',
+        'confidence: 1',
+        'importance: 4',
+        'modality: must',
+        'tags: [context:universal]',
+        'created: 2026-12-01T00:00:00.000Z',
+        'updated: 2026-12-01T00:00:00.000Z',
+        'last_accessed: 2026-12-01T00:00:00.000Z',
+        'schema_version: 2',
+        '---',
+        '',
+        'Keep Present Home reserved strictly for alerts and requested artifacts.',
+        '',
+      ].join('\n');
+      fs.writeFileSync(path.join(tmpGlobal, 'memory-vault/invariants/dup-a.md'), dupRuleBody, 'utf8');
+      fs.writeFileSync(
+        path.join(tmpGlobal, 'memory-vault/invariants/invariants-legacy99.md'),
+        dupRuleBody.replaceAll('dup-a', 'invariants-legacy99').replace('Present Home', 'VibeBrain Remote'),
+        'utf8',
+      );
+      const snapFile = path.join(tmpRoot, 'snap.tar.gz');
+      snapshotStub = () => ({ success: true, snapshot_id: 'snap-test-01', path: snapFile });
+      autoCompileStub = async ({ silent }) => {
+        if (!silent) console.log('  ✅ Instruction surfaces and local indexes automatically compiled.');
+        return true;
+      };
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      log.mockClear();
+      try {
+        await rules(['dedupe', '--apply', '--json']);
+        expect(log.mock.calls).toHaveLength(1);
+        const appliedOut = JSON.parse(log.mock.calls[0][0]);
+        expect(appliedOut.ok).toBe(true);
+        expect(appliedOut.applied).toBe(true);
+        expect(appliedOut.execution.retiredCount).toBe(1);
+        expect(appliedOut.compilation).toEqual({ ok: true });
+      } finally {
+        snapshotStub = null;
+        autoCompileStub = null;
+      }
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 });

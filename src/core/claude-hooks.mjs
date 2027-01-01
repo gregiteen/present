@@ -17,13 +17,14 @@ import { installLessonHooks } from './lesson-hooks.mjs';
 const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const GATE_TEMPLATE = path.join(PACKAGE_ROOT, 'templates', 'claude-hooks', 'total-recall-gate.mjs');
 const GATE_FILE = 'total-recall-gate.mjs';
-const SKILL_MARK = 'Loading Total Recall skill';
+const SKILL_MARK = 'Present startup guidance';
 const GATE_MATCHER = 'Bash|RemoteTrigger|CronCreate|mcp__scheduled-tasks__.*|mcp__terminal__run_in_terminal';
 
-const SKILL_COMMAND = 'f="$CLAUDE_PROJECT_DIR/.agent/skills/total-recall/SKILL.md"; [ -f "$f" ] || f="$HOME/.agent/skills/total-recall/SKILL.md"; if [ -f "$f" ]; then echo "MANDATORY CONTEXT: the Total Recall skill ($f), loaded by a SessionStart hook. Follow it; use the total-recall CLI as documented here."; cat "$f"; fi';
+const SKILL_COMMAND = "echo 'Use Present. Run present tr-preflight --ack --task \"<task>\" --action read,edit,test and read the complete capsule.'";
+const LEGACY_SKILL_COMMAND = 'f="$CLAUDE_PROJECT_DIR/.agent/skills/total-recall/SKILL.md"; [ -f "$f" ] || f="$HOME/.agent/skills/total-recall/SKILL.md"; if [ -f "$f" ]; then echo "MANDATORY CONTEXT: the Total Recall skill ($f), loaded by a SessionStart hook. Follow it; use the total-recall CLI as documented here."; cat "$f"; fi';
 
-export const PREFLIGHT_GATE_COMMAND = 'total-recall preflight gate --harness claude';
-export const PREFLIGHT_REMIND_COMMAND = 'total-recall preflight remind';
+export const PREFLIGHT_GATE_COMMAND = 'present preflight gate --harness claude';
+export const PREFLIGHT_REMIND_COMMAND = 'present preflight remind';
 export const STOPGAP_FILE = 'total-recall-preflight.mjs';
 
 const hasCommand = (entries, needle) => (entries || []).some((e) => (e.hooks || []).some((h) => String(h.command || h.statusMessage || '').includes(needle)));
@@ -98,7 +99,15 @@ export function installClaudeCodeHooks(opts = {}) {
   }
 
   const gateCommand = `node "$HOME/.claude/hooks/${GATE_FILE}"`;
-  if (!hasCommand(hooks.SessionStart, SKILL_MARK) && !hasCommand(hooks.SessionStart, 'total-recall/SKILL.md')) {
+  for (const entry of hooks.SessionStart || []) {
+    for (const hook of entry.hooks || []) {
+      if (hook.command !== LEGACY_SKILL_COMMAND) continue;
+      hook.command = SKILL_COMMAND;
+      hook.statusMessage = SKILL_MARK;
+      added.push('Present startup guidance');
+    }
+  }
+  if (!hasCommand(hooks.SessionStart, SKILL_COMMAND)) {
     (hooks.SessionStart ||= []).push({ hooks: [{ type: 'command', command: SKILL_COMMAND, timeout: 10, statusMessage: SKILL_MARK }] });
     added.push('SessionStart skill loader');
   }

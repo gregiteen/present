@@ -134,7 +134,7 @@ export async function runRebuild(options = {}) {
  * change is not done until every project has been rebuilt. Incremental: a
  * project whose vault and the global rules are unchanged is skipped.
  */
-export async function compileRegisteredProjects({ brains = listLocalBrains(), compile = compileSurface } = {}) {
+export async function compileRegisteredProjects({ brains = listLocalBrains(), compile = compileSurface, silent = false } = {}) {
   let failed = 0;
   for (const brain of brains) {
     if (brain.kind !== 'project' || !brain.exists) continue;
@@ -151,10 +151,14 @@ export async function compileRegisteredProjects({ brains = listLocalBrains(), co
         instructionsFile: path.join(surfaceDir, 'INSTRUCTIONS.md'),
       });
       if (stats.reason === 'stale-surface-code') throw new Error('Compiler source changed; restart this process before rebuilding instruction surfaces.');
-      console.log(`✅ ${brain.name}: ${stats.skipped ? 'unchanged' : `rules recompiled (${stats.skillsInjected} surfaces)`}`);
+      if (!silent) {
+        console.log(`✅ ${brain.name}: ${stats.skipped ? 'unchanged' : `rules recompiled (${stats.skillsInjected} surfaces)`}`);
+      }
     } catch (err) {
       failed += 1;
-      console.error(`❌ ${brain.name}: ${err.message}`);
+      if (!silent) {
+        console.error(`❌ ${brain.name}: ${err.message}`);
+      }
       logger.error('rebuild', `Project compile failed for ${brain.brainDir}: ${err.message}`);
     }
   }

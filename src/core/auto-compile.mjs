@@ -38,6 +38,7 @@ function triggerBackgroundContextPreload(cwd) {
  * available the build degrades to the labelled lexical fallback on its own.
  */
 export async function autoCompileSurfaces({ layer = 'auto', semantic = true, force = false, silent = false } = {}, { compile = compileSurface, compileProjects = compileRegisteredProjects } = {}) {
+  const effectiveSilent = Boolean(silent || process.argv.includes('--json'));
   try {
     const resolvedAgentDir = resolveAgentDir(layer);
     const resolvedBrainDir = resolveBrainDir(layer);
@@ -64,11 +65,11 @@ export async function autoCompileSurfaces({ layer = 'auto', semantic = true, for
     // costs minutes. Opt in with TR_COMPILE_PROJECTS=1 to fan a global change out
     // to every project surface immediately.
     if (layer === 'global' && process.env.TR_COMPILE_PROJECTS === '1') {
-      const failed = await compileProjects();
+      const failed = await compileProjects({ silent: effectiveSilent });
       if (failed !== 0) throw new Error('One or more requested project compilations failed');
     }
 
-    if (!silent) {
+    if (!effectiveSilent) {
       console.log('  ✅ Instruction surfaces and local indexes automatically compiled.');
     }
     if (compile === compileSurface) {
@@ -76,7 +77,7 @@ export async function autoCompileSurfaces({ layer = 'auto', semantic = true, for
     }
     return true;
   } catch (err) {
-    if (!silent) {
+    if (!effectiveSilent) {
       console.error(`  ⚠️  Auto-compile failed: ${err.message}`);
     }
     return false;

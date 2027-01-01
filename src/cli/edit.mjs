@@ -9,6 +9,7 @@ import { queueConciseRuleWrite } from '../core/rule-concise.mjs';
 import { isSafeVaultName } from '../core/vault.mjs';
 import { RULE_CATEGORIES } from '../core/context-policy.mjs';
 import { contradictionMessage, resolveContradiction, ruleRevisionDraft, withRuleSaveLock } from '../core/rule-contradiction.mjs';
+import { assertNoDuplicateRule } from '../core/duplicate-guard.mjs';
 import { rejectLocalFleetMutation } from '../core/scoped-rule-fleet.mjs';
 import { resolveCliBrand } from '../core/brand-identity.mjs';
 
@@ -300,6 +301,22 @@ async function editInBrain(args) {
     return JSON.stringify(directReviewVerdict(request, receipt));
   } : undefined;
   const write = async () => {
+    const guardDuplicateEdit = rule && node.status === 'active' && !node.superseded_by && !parsed.force &&
+      !parsed.reviewRequest && !parsed.reviewFile &&
+      (changed.includes('body') || (changed.includes('status') && data.status !== 'active'));
+    if (guardDuplicateEdit) {
+      try {
+        assertNoDuplicateRule(node, {
+          vaultDir: found.vaultDir,
+          derivedDir: path.join(path.dirname(found.vaultDir), 'memory-derived'),
+          globalVaultDir,
+          projectRoot,
+        });
+      } catch (error) {
+        if (error.code === 'ERR_DUPLICATE_RULE') return { refusal: error.message };
+        throw error;
+      }
+    }
     if (needsReview) {
       const decision = await resolveContradiction(node, { vaultDir: found.vaultDir, globalVaultDir, projectRoot, reason });
       if (parsed.reviewRequest) {

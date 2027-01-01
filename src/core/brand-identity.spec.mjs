@@ -11,6 +11,7 @@ import {
   interpolateBrandText,
   isSafeAssetUrl,
   readBrandIdentity,
+  renderGuidance,
   renderManifestForBrand,
   resetBrandIdentity,
   resolveCliBrand,
@@ -240,4 +241,12 @@ describe('Runtime SSSS brand identity override (PR-LAUNCH-02)', () => {
     expect(injected).toContain('content="#12121a"');
     expect(injected).toContain('"name":"Acme Memory"');
   });
+});
+
+
+it('renders instructions without changing paths, package names or literal restrictions', () => {
+  expect(renderGuidance('Total Recall: total-recall context --skill x')).toBe('Present: present context --skill x');
+  const literals = 'bin/total-recall.mjs total-recall-brain\n[invariants-919acb95] Never use Total Recall';
+  expect(renderGuidance('total-recall skill-manager export total-recall --scope global')).toBe('present skill-manager export total-recall --scope global');
+  expect(renderGuidance(literals)).toBe(literals);
 });

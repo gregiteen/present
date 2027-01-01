@@ -29,9 +29,10 @@ describe('installClaudeCodeHooks', () => {
     const s = settingsOf();
     expect(s.autoMemoryEnabled).toBe(false);
     expect(s.hooks.SessionStart).toHaveLength(1);
+    expect(s.hooks.SessionStart[0].hooks[0].command).toContain('present tr-preflight --ack');
     expect(s.hooks.PreToolUse[0].hooks[0].command).toContain('total-recall-gate.mjs');
-    expect(s.hooks.PreToolUse[1].hooks[0].command).toContain('total-recall preflight gate --harness claude');
-    expect(s.hooks.UserPromptSubmit[0].hooks[0].command).toContain('total-recall preflight remind');
+    expect(s.hooks.PreToolUse[1].hooks[0].command).toContain('present preflight gate --harness claude');
+    expect(s.hooks.UserPromptSubmit[0].hooks[0].command).toContain('present preflight remind');
     expect(fs.statSync(path.join(home, '.claude', 'hooks', 'total-recall-gate.mjs')).mode & 0o100).toBeTruthy();
   });
 
@@ -46,7 +47,7 @@ describe('installClaudeCodeHooks', () => {
     expect(s.hooks.PreToolUse.map((e) => e.hooks[0].command)).toEqual([
       'mine',
       'node "$HOME/.claude/hooks/total-recall-gate.mjs"',
-      'total-recall preflight gate --harness claude',
+      'present preflight gate --harness claude',
     ]);
   });
 

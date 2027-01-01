@@ -95,6 +95,9 @@ const cases = [
   ]
 ];
 const catalog = { capabilities: [
+  ['auth secret', 'Manage saved credentials and API keys in the encrypted Auth store', 'write'],
+  ['auth secret-list', 'Find saved credentials in the encrypted Auth store. Lists secret names and metadata only.'],
+  ['auth secret-rotate', 'Replace a saved credential in the encrypted Auth store', 'write'],
   ['plugin-manager peers', 'List plugins shared by mesh peers'],
   ['mesh grants', 'Manage mesh machines', 'write'],
   ['project-manager summary', 'Project documentation summary'],
@@ -130,6 +133,13 @@ const lookup = (query, rows = verbs) => queryCliSemanticIndex(query, {
 
 it.each(cases)('routes %s to %s first', async (query, expected) => {
   expect((await lookup(query))[0]?.verb).toBe('total-recall ' + expected);
+});
+
+it('finds the metadata-only Auth operation for a stored application credential', async () => {
+  const rows = await lookup('Find or replace a saved Gro CRM credential');
+  expect(rows[0]).toMatchObject({ verb: 'total-recall auth secret-list', effect: 'read' });
+  const [rotate] = await lookup('present auth secret-rotate');
+  expect(rotate).toMatchObject({ verb: 'total-recall auth secret-rotate', effect: 'write' });
 });
 
 it('preserves a complete vocabulary match over a slightly closer patch description', async () => {

@@ -400,9 +400,9 @@ export function selectTier1Rules(rules = []) {
 
 export function buildStartupRouting(brand = DEFAULT_BRAND) {
   const cli = brand?.cliCommand || DEFAULT_BRAND.cliCommand;
-  return `**Metaharness task routing.** Main Chat stays with the user and owns the plan and its dependencies. For every job submission, use \`${cli} meta-harness orchestrate "<task>" --execute --json\`. Send one coherent task brief with its context and constraints, without harness or model pins. Decision selects the harness and model from available evidence. Watch and manage jobs, and check their evidence. Manage PRs and landing branches through checks, review, fixes, and authorized landing. Verify and report closure. A Metaharness worker executes its assignment directly to avoid recursive dispatch.
+  return `**Project Manager.** Main Chat stays with the user and owns the plan and its dependencies. Start with \`${cli} project-manager context\` in the owning checkout. Track the work, claims, changes and verification there. If Metaharness is paused, inactive or unverified, perform authorized work directly. Do not queue jobs, dispatch workers or rely on flags. If enabled, submit approved jobs through \`${cli} project-manager run\`. A Metaharness worker executes its assignment directly to avoid recursive dispatch. Verify and report closure.
 
-**Lesson Review & flagging.** Whenever you find a problem, run \`${cli} flag "<problem and evidence>" [--fix "<suggested fix>"]\` from the owning registered repository checkout. The CLI records that checkout path so the follow-up can run after a temporary worktree is removed. The Lesson Review follow-up queue sends the problem to Metaharness for investigation and repair.`;
+**Lesson Review.** Fix problems in the owning repository and verify the repair. Record results with \`${cli} project-manager log\`. Only use \`${cli} flag\` for follow-up when automatic review is running.`;
 }
 
 const STARTUP_ROUTING = buildStartupRouting(DEFAULT_BRAND);
@@ -430,9 +430,9 @@ export async function buildRulesBlock(skillsDir, nodes = [], {
     });
   }
 
-  const header = bootstrap ? `${CLI_QUICK_REFERENCE}\n# 🔴 MANDATORY FIRST STEP: TOTAL RECALL CLI & TASK ROUTING
+  const header = bootstrap ? `${CLI_QUICK_REFERENCE}\n# 🔴 MANDATORY FIRST STEP: PRESENT CLI & TASK ROUTING
 
-Run CLI help, then run \`total-recall context "task description" --action <actions>\` BEFORE ACTING. Read the complete capsule and require ready:true. Treat uncertain applicability as required. Use \`total-recall compact "task" --expand <slug>\` for a rule's original text.
+Run \`present tr-preflight --ack --task "task description" --action read,edit,test\` before acting. Read the complete capsule and require ready:true. Treat uncertain applicability as required. Use \`present rules show <slug>\` for a rule's original text.
 
 Refresh when the task, actions, repository, rules or skills change. Read relevant skill references as needed.
 
@@ -475,17 +475,24 @@ ${STARTUP_ROUTING}
   return result.context;
 }
 
-function injectDirectives(fileContent, rulesBlock, brand = DEFAULT_BRAND) {
-  const beginIdx = fileContent.indexOf(DIRECTIVES_BEGIN_PREFIX);
-  const endIdx = fileContent.indexOf(DIRECTIVES_END);
-  
-  if (beginIdx !== -1 && endIdx !== -1 && endIdx > beginIdx) {
-    const authored = fileContent.slice(0, beginIdx) + fileContent.slice(endIdx + DIRECTIVES_END.length);
-    return prependDirectives(authored, rulesBlock, brand);
+export function injectDirectives(fileContent, rulesBlock, brand = DEFAULT_BRAND) {
+  // Earlier aliases left multiple managed blocks. Only consume complete, non-nested
+  // pairs on their own lines. A malformed start must not swallow authored text.
+  const lines = fileContent.split(/(?<=\n)/);
+  const authored = [];
+  let pending = null;
+  for (const line of lines) {
+    if (line.startsWith(DIRECTIVES_BEGIN_PREFIX) && line.trimEnd().endsWith('-->')) {
+      if (pending) authored.push(...pending);
+      pending = [line];
+    } else if (pending && line.trimEnd() === DIRECTIVES_END) {
+      pending = null;
+    } else {
+      (pending || authored).push(line);
+    }
   }
-  
-  // The managed block carries the start-here instructions; authored text stays as written.
-  return prependDirectives(fileContent.trimEnd(), rulesBlock, brand);
+  if (pending) authored.push(...pending);
+  return prependDirectives(authored.join(''), rulesBlock, brand);
 }
 
 function prependDirectives(authored, rulesBlock, brand = DEFAULT_BRAND) {
