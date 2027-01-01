@@ -242,5 +242,24 @@ describe('daemon automatic package maintenance',()=>{
     expect(report.local_failed).toBe(2);
     expect(automaticUpdateStatus(brainDir).last.skills.results[0].status).toBe('missing');
   });
+  it('records staged serving router plugins without counting them as local maintenance failures',async()=>{
+    const brainDir=path.join(brain(),'.agent','skills','total-recall');
+    const update=vi.fn().mockResolvedValue({versions:{'total-recall-brain':'3.52.48'},failed:0,results:[]});
+    const compile=vi.fn().mockResolvedValue({ok:true,results:[]});
+    const pluginUpdate=vi.fn().mockResolvedValue({
+      updated:1,
+      staged:1,
+      failed:0,
+      results:[
+        {id:'plain-cli',status:'linked-updated',version:'0.2.0'},
+        {id:'present-home',status:'activation-staged',activation_required:true,from:'a'.repeat(40),to:'b'.repeat(40)},
+      ],
+    });
+    const report=await runAutomaticBrainUpdates({brainDir,update,compile,pluginUpdate,now:()=>10000000});
+    expect(report.local_failed).toBe(0);
+    expect(report.failed).toBe(0);
+    expect(report.plugins).toMatchObject({updated:1,staged:1,failed:0});
+    expect((await runAutomaticBrainUpdates({brainDir,update,compile,pluginUpdate,inspectDefaults:()=>[],now:()=>10000000+6*60*1000})).reason).toBe('throttled');
+  });
 
 });

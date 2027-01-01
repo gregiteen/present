@@ -68,11 +68,14 @@ Commands:
                               --replace     Replace an install, retain previous source and restore on failure
                             Every plugin installs into the shared folder for all repositories;
                             a repository switches it with 'plugin on|off <id>'.
-  update [--check] [--json]  Update plugins whose recorded git repo, mesh peer or source
+  update [--check] [--activate] [--verify-route /path] [--json]
+                            Update plugins whose recorded git repo, mesh peer or source
                             directory moved ahead. Use --check to preview.
                             Git installs of bundled plugin IDs require a manual update.
                             A linked git checkout fast-forwards only when it is clean,
                             follows the upstream default branch, and is only behind.
+                            Active HTTP-router plugins on a serving host stage exact
+                            identities until --activate reloads and verifies the service.
    share <id>                Offer an installed plugin by direct link and mesh
   unshare <id>              Stop offering it
   publish <id>              Publish plugin to the Store and lock release (--no-lock)
@@ -288,16 +291,42 @@ export async function run(argv = []) {
   }
 
   if (command === 'update' || command === 'upgrade') {
-    const { updateInstalledPlugins } = await import('../../core/plugin-updates.mjs');
+    if (rest.includes('--help') || rest.includes('-h')) {
+      const { cliCommand: cli } = resolveCliBrand();
+      console.log(`Usage: ${cli} plugin ${command} [--check] [--activate] [--verify-route /path] [--json]`);
+      return;
+    }
+    let verifyRoute = null;
+    for (let i = 0; i < rest.length; i += 1) {
+      const arg = rest[i];
+      if (arg === '--check' || arg === '--activate' || arg === '--json') continue;
+      if (arg === '--verify-route') {
+        if (!rest[i + 1] || rest[i + 1].startsWith('-')) throw new Error('--verify-route requires an HTTP route path');
+        verifyRoute = rest[i + 1];
+        i += 1;
+        continue;
+      }
+      throw new Error(`Unknown option for plugin ${command}: ${arg}`);
+    }
+    if (rest.includes('--check') && rest.includes('--activate')) {
+      throw new Error('Cannot combine --check with --activate');
+    }
+    const { updateInstalledPlugins, createCliRouterActivation } = await import('../../core/plugin-updates.mjs');
     const { recompileAfterPluginMutation } = await import('../../core/plugin-store.mjs');
+    const activation = rest.includes('--activate') ? createCliRouterActivation({ verifyRoute }) : null;
     // Only the shared plugin folder is maintained; repos switch shared plugins on and off.
-    const report = await updateInstalledPlugins({ roots: [(await import('node:os')).homedir()], dryRun: rest.includes('--check') });
+    const report = await updateInstalledPlugins({
+      roots: [(await import('node:os')).homedir()],
+      dryRun: rest.includes('--check'),
+      activation,
+    });
     if (report.updated > 0) await recompileAfterPluginMutation(process.cwd(), true);
     if (rest.includes('--json')) console.log(JSON.stringify(report, null, 2));
     else {
-      const mark = { updated: '⬆️ ', 'linked-updated': '⬆️ ', current: '✅', behind: '⏳', 'linked-behind': '⏳', failed: '❌', linked: '🔗', pinned: '📌', package: '📦', unmanaged: '⚠️ ' };
+      const mark = { updated: '⬆️ ', 'linked-updated': '⬆️ ', 'activation-staged': '⏸️ ', current: '✅', behind: '⏳', 'linked-behind': '⏳', failed: '❌', linked: '🔗', pinned: '📌', package: '📦', unmanaged: '⚠️ ' };
       for (const row of report.results) console.log(`${mark[row.status] || '•'} ${row.id || row.root} ${row.status}${row.version ? ` v${row.version}` : ''}${row.behind ? ` (${row.behind} commit${row.behind === 1 ? '' : 's'})` : ''}${row.reason && row.reason !== 'up to date' ? ` — ${row.reason}` : ''}${row.error ? ` — ${row.error}` : ''}`);
-      console.log(`\n${report.updated} updated, ${report.failed} failed, ${report.unmanaged} with no install source`);
+      const stagedSummary = report.staged ? `, ${report.staged} staged for service activation` : '';
+      console.log(`\n${report.updated} updated${stagedSummary}, ${report.failed} failed, ${report.unmanaged} with no install source`);
     }
     if (report.failed) process.exitCode = 1;
     return;
