@@ -36,6 +36,7 @@ import { logger, logEvents } from "../core/logger.mjs";
 import { readProcessCommand, entryPathHint, shouldHonorPidLock } from '../core/pid-lock.mjs';
 import { createCoverageCache } from './health-coverage.mjs';
 import { drainActiveEmbeddings } from './routes/sessions.mjs';
+import { drainPendingKeyWrites } from './keys.mjs';
 import { agentDir as configAgentDir, brainDir as configBrainDir, port as configPort, host as configHost, nodeEnv, instructionsFilePath } from '../core/config.mjs';
 import { getDaemonStatus, getRuntimeDaemonObservation, ensureDaemonRunning, clearStaleDaemonLock } from '../core/daemon-control.mjs';
 import { runtimeHealthFields, PEER_PROBE_HEADER } from '../core/startup-health.mjs';
@@ -1228,6 +1229,17 @@ async function handleShutdown(signal) {
     resolve();
   }));
   Promise.all([close(server), ...(tlsServer ? [close(tlsServer)] : [])]).then(async () => {
+    let exitCode = 0;
+    try {
+      const result = await drainPendingKeyWrites();
+      if (!result.ok) {
+        logger.error('server', 'Auth audit writes failed during shutdown', { failed: result.failed });
+        exitCode = 1;
+      }
+    } catch {
+      logger.error('server', 'Auth audit write drain failed during shutdown');
+      exitCode = 1;
+    }
 
     try {
       logger.info('server', 'Draining active background operations...');
@@ -1239,8 +1251,8 @@ async function handleShutdown(signal) {
 
     clearTimeout(forceExitTimeout);
     releaseServerPidLock();
-    logger.info('server', 'Graceful shutdown complete. Exiting.');
-    process.exit(0);
+    logger.info('server', 'Graceful shutdown complete. Exiting.', { exitCode });
+    process.exit(exitCode);
   });
 }
 

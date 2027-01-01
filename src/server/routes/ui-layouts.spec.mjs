@@ -12,7 +12,7 @@ import { exportBundle } from '@ssss/cli/bundle';
 import { ensureProjectId } from '../../core/project-id.mjs';
 import { projectPluginsDir } from '../../core/plugin-loader.mjs';
 import { listVfsEvents } from '../../core/ssss-operation-service.mjs';
-import { issueKey } from '../keys.mjs';
+import { issueKey, drainPendingKeyWrites } from '../keys.mjs';
 import router from './ui-layouts.mjs';
 
 const app = express().use(express.json(), cookieParser()).use(router);
@@ -43,9 +43,13 @@ beforeEach(() => {
   vi.stubEnv('TR_DASHBOARD_BRAIN_DIR', shared);
 });
 
-afterEach(() => {
-  vi.unstubAllEnvs();
-  fs.rmSync(root, { recursive: true, force: true });
+afterEach(async () => {
+  try {
+    expect((await drainPendingKeyWrites()).ok).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 const save = (value, url = endpoint) => request(app).put(url).auth(writer.token, { type: 'bearer' }).send(value);

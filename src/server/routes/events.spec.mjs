@@ -5,7 +5,7 @@ import request from 'supertest';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { issueKey, revokeKey } from '../keys.mjs';
+import { issueKey, revokeKey, drainPendingKeyWrites } from '../keys.mjs';
 import router from './events.mjs';
 import { events, loadPluginRouters } from '../../core/plugin-runtime.mjs';
 import { closeHostEventStreams } from '../../core/host-events.mjs';
@@ -25,8 +25,12 @@ afterEach(async () => {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
   }
-  if (fixture) await fs.rm(fixture, { recursive: true, force: true });
-  server = fixture = connection = undefined;
+  try {
+    expect((await drainPendingKeyWrites()).ok).toBe(true);
+  } finally {
+    if (fixture) await fs.rm(fixture, { recursive: true, force: true });
+    server = fixture = connection = undefined;
+  }
 });
 
 async function listen(application) {
