@@ -72,6 +72,19 @@ describe('explicit memory-only daemon', () => {
     });
     expect(calls).toEqual([['ingest','sessions'],['sync'],['compile',{vaultDir:'vault',skillsDir:'skills',derivedDir:'derived',instructionsFile:'instructions',semantic:false}]]);
   });
+  it('runs deterministic diff-gated rule dedupe between sync and compile when provided (PF-RULES-AUTO-01)', async () => {
+    const calls = [];
+    const paths = { sessionsDir: 'sessions', vaultDir: 'vault', skillsDir: 'skills', derivedDir: 'derived', instructionsFile: 'instructions' };
+    const out = await memoryMaintenancePass({
+      paths,
+      ingest: async p => { calls.push(['ingest', p]); return { ingested: 0 }; },
+      sync: async () => { calls.push(['sync']); return { totalIngested: 0 }; },
+      dedupe: async () => { calls.push(['dedupe']); return { ok: true, skipped: true, retiredCount: 0 }; },
+      compile: async p => { calls.push(['compile', p.semantic]); return { nodesProcessed: 4 }; },
+    });
+    expect(calls).toEqual([['ingest', 'sessions'], ['sync'], ['dedupe'], ['compile', false]]);
+    expect(out.dedupe).toEqual({ ok: true, skipped: true, retiredCount: 0 });
+  });
   it('stops between phases on shutdown', async () => {
     let running = true;
     const sync = vi.fn(), compile = vi.fn();

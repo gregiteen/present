@@ -344,4 +344,109 @@ describe('Dream Phase 4 rule optimization and decay integration', () => {
     expect(resumed.rule_optimization.near_duplicates.reviewed).toBe(1);
     expect(listProposals(vaultDir, { topic: 'rule-merge' })).toHaveLength(1);
   });
+
+  it('automatically retires brand-normalized and post-concise equivalent duplicate rules during Dream Phase 4 (PF-RULES-AUTO-01)', async () => {
+    const freshDate = '2026-12-10T00:00:00.000Z';
+
+    // Pair 1: Legacy-brand duplicate caught immediately in Phase 4a-2 before LLM calls
+    await seedRule({
+      slug: 'present-home-clean-substrate',
+      category: 'invariants',
+      title: 'Present Home clean substrate',
+      body: 'Keep Present Home reserved strictly for alerts and requested artifacts via the present CLI.',
+      created: freshDate,
+      updated: freshDate,
+    });
+    await seedRule({
+      slug: 'invariants-aabbcc11',
+      category: 'invariants',
+      title: 'Legacy Home substrate copy',
+      body: 'Keep VibeBrain Remote reserved strictly for alerts and requested artifacts via the total-recall CLI.',
+      created: freshDate,
+      updated: freshDate,
+    });
+
+    // Pair 2: Distinct raw prose that converges to identical verified concise directives in Phase 4b
+    await seedRule({
+      slug: 'ssss-canonical-ssot',
+      category: 'invariants',
+      title: 'Canonical SSSS SSOT',
+      body: 'Treat canonical SSSS VFS documents as the sole source of truth across repositories.',
+      created: freshDate,
+      updated: freshDate,
+    });
+    await seedRule({
+      slug: 'invariants-ddeeff22',
+      category: 'invariants',
+      title: 'Secondary SSSS copy',
+      body: 'Across every repository, rely exclusively on SSSS VFS documents as the single source of truth.',
+      created: freshDate,
+      updated: freshDate,
+    });
+
+    const convergingReason = vi.fn(async (prompt, system) => {
+      if (system.startsWith('Rewrite each rule')) {
+        const items = JSON.parse(prompt);
+        return JSON.stringify({
+          rules: items.map(({ id, body }) => ({
+            id,
+            directive: body.includes('SSSS')
+              ? 'Use SSSS VFS documents as the sole source of truth.'
+              : body.replace(/\s+/g, ' ').trim(),
+          })),
+        });
+      }
+      if (system.startsWith('Independently verify')) {
+        const items = JSON.parse(prompt);
+        return JSON.stringify({
+          rules: items.map(({ id }) => ({ id, accepted: true })),
+        });
+      }
+      if (system.startsWith('Review candidate pairs')) {
+        const pairs = JSON.parse(prompt);
+        return JSON.stringify({
+          pairs: pairs.map((pair) => ({ id: pair.id, merged: null })),
+        });
+      }
+      return '{"verdict":"RETAINED"}';
+    });
+
+    const outcome = await runDreamCycle({
+      vaultDir,
+      skillsDir,
+      derivedDir,
+      conflictsDir,
+      instructionsFile,
+      scheduled: true,
+      reason: convergingReason,
+    });
+
+    expect(outcome.errors || []).toEqual([]);
+    expect(outcome.status).toBe('success');
+    expect(outcome.rule_optimization.deduped.applied).toBe(true);
+    expect(outcome.rule_optimization.deduped.retiredCount).toBe(2);
+
+    const legacyRaw = matter(fs.readFileSync(path.join(vaultDir, 'invariants', 'invariants-aabbcc11.md'), 'utf8')).data;
+    expect(legacyRaw.status).toBe('archived');
+    expect(legacyRaw.superseded_by).toBe('present-home-clean-substrate');
+
+    const convergedRaw = matter(fs.readFileSync(path.join(vaultDir, 'invariants', 'invariants-ddeeff22.md'), 'utf8')).data;
+    expect(convergedRaw.status).toBe('archived');
+    expect(convergedRaw.superseded_by).toBe('ssss-canonical-ssot');
+
+    // Immediate follow-up cycle short-circuits automatic rule dedupe when vault rules are unchanged
+    invalidate(vaultDir);
+    const repeat = await runDreamCycle({
+      vaultDir,
+      skillsDir,
+      derivedDir,
+      conflictsDir,
+      instructionsFile,
+      scheduled: true,
+      reason: convergingReason,
+    });
+    expect(repeat.status).toBe('success');
+    expect(repeat.rule_optimization.deduped.skipped).toBe(true);
+    expect(repeat.rule_optimization.deduped.applied).toBe(false);
+  });
 });

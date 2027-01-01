@@ -140,4 +140,60 @@ describe('autoCompileSurfaces writes the surface where the harness reads it', ()
     }
   });
 
+  it('automatically deduplicates duplicate rules on compile, short-circuits when unchanged, and stays silent under --json (PF-RULES-AUTO-01)', async () => {
+    process.env.AGENT_DIR = path.join(root, '.agent');
+    const vaultDir = path.join(root, '.agent', 'skills', 'total-recall', 'memory-vault');
+    fs.writeFileSync(
+      path.join(vaultDir, 'invariants', 'invariants-0123abcd.md'),
+      [
+        '---',
+        'type: memory',
+        'slug: invariants-0123abcd',
+        'category: invariants',
+        'title: Duplicate copy',
+        'project: auto-compile-fixture',
+        'status: active',
+        'confidence: 0.9',
+        'importance: 4',
+        'modality: must',
+        'subject: system',
+        'predicate: remembers_fact',
+        'object: brain',
+        'created: 2026-12-15T00:00:00.000Z',
+        'updated: 2026-12-15T00:00:00.000Z',
+        'last_accessed: 2026-12-15T00:00:00.000Z',
+        'source:',
+        '  type: manual',
+        '  session_id: test',
+        '  evidence_count: 1',
+        'decay:',
+        '  half_life_days: 365',
+        '  access_count: 1',
+        'schema_version: 2',
+        '---',
+        'Always do the thing, without exception.',
+        '',
+      ].join('\n'),
+    );
+
+    const prevArgv = process.argv;
+    process.argv = [...prevArgv, '--json'];
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      const compile = vi.fn().mockResolvedValue({ skipped: false });
+      expect(await autoCompileSurfaces({ layer: 'global', semantic: false, silent: false }, { compile })).toBe(true);
+      expect(logSpy).not.toHaveBeenCalled();
+
+      const dupContent = fs.readFileSync(path.join(vaultDir, 'invariants', 'invariants-0123abcd.md'), 'utf8');
+      expect(dupContent).toContain('status: archived');
+      expect(dupContent).toContain('superseded_by: rule-a');
+
+      const statePath = path.join(root, '.agent', 'skills', 'total-recall', 'memory-derived', 'rule-dedupe-fleet-state.json');
+      expect(fs.existsSync(statePath)).toBe(true);
+    } finally {
+      process.argv = prevArgv;
+      logSpy.mockRestore();
+    }
+  });
+
 });

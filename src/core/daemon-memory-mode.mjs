@@ -68,7 +68,7 @@ export function readDaemonRuntimeMode(pidFile, pid) {
   } catch { return null; }
 }
 
-export async function memoryMaintenancePass({ ingest, sync, compile, paths, running = () => true }) {
+export async function memoryMaintenancePass({ ingest, sync, dedupe, compile, paths, running = () => true }) {
   const result = {};
   // No scheduler, model selection, lesson review, cron, plugin service,
   // updater or provider usage refresh can be reached through this path.
@@ -77,6 +77,10 @@ export async function memoryMaintenancePass({ ingest, sync, compile, paths, runn
   if (!running()) return result;
   result.sync = await sync();
   if (!running()) return result;
+  if (typeof dedupe === 'function') {
+    result.dedupe = await dedupe();
+    if (!running()) return result;
+  }
   result.compile = await compile({
     vaultDir: paths.vaultDir,
     skillsDir: paths.skillsDir,

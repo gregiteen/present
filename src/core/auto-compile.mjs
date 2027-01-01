@@ -1,10 +1,13 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { resolveAgentDir, resolveBrainDir, resolveSurfaceDir } from '../cli/agent-dir.mjs';
+import { getGlobalBrainDir, resolveAgentDir, resolveBrainDir, resolveSurfaceDir } from '../cli/agent-dir.mjs';
 import { compileSurface } from './surface.mjs';
 import { invalidate } from './vault-cache.mjs';
 import { compileRegisteredProjects } from '../cli/rebuild.mjs';
+import { maintainRuleDedupe } from './rule-fleet-dedupe.mjs';
+import { logger } from './logger.mjs';
 
 function triggerBackgroundContextPreload(cwd) {
   if (process.env.VITEST || process.env.NODE_TEST_CONTEXT || process.env.TR_SKIP_BG_PRELOAD === '1') return;
@@ -37,7 +40,10 @@ function triggerBackgroundContextPreload(cwd) {
  * index on the exact writes that changed it. When no embedding provider is
  * available the build degrades to the labelled lexical fallback on its own.
  */
-export async function autoCompileSurfaces({ layer = 'auto', semantic = true, force = false, silent = false } = {}, { compile = compileSurface, compileProjects = compileRegisteredProjects } = {}) {
+export async function autoCompileSurfaces(
+  { layer = 'auto', semantic = true, force = false, silent = false, skipDedupe = false } = {},
+  { compile = compileSurface, compileProjects = compileRegisteredProjects, dedupeRules = maintainRuleDedupe } = {},
+) {
   const effectiveSilent = Boolean(silent || process.argv.includes('--json'));
   try {
     const resolvedAgentDir = resolveAgentDir(layer);
@@ -51,6 +57,21 @@ export async function autoCompileSurfaces({ layer = 'auto', semantic = true, for
     // `<repo>/INSTRUCTIONS.md`, so every rule edit and plugin install refreshed
     // nothing the agent loads, and still reported success.
     const instructionsFile = path.join(resolveSurfaceDir(layer), 'INSTRUCTIONS.md');
+
+    if (!skipDedupe && fs.existsSync(vaultDir)) {
+      const globalBrainDir = getGlobalBrainDir();
+      const isGlobalLayer = path.resolve(resolvedBrainDir) === path.resolve(globalBrainDir);
+      const dedupeRes = await dedupeRules({
+        targetBrainDir: resolvedBrainDir,
+        globalBrainDir,
+        scope: isGlobalLayer ? 'fleet' : 'local',
+      });
+      if (!dedupeRes.ok) {
+        logger.warn('auto-compile', `Automatic rule dedupe skipped: ${(dedupeRes.errors || []).join('; ')}`);
+      } else if (dedupeRes.applied && !effectiveSilent) {
+        console.log(`  🧹 Automatically retired ${dedupeRes.retiredCount} duplicate rule(s).`);
+      }
+    }
 
     invalidate(vaultDir);
     const result = await compile({ vaultDir, skillsDir, derivedDir, instructionsFile, semantic, force, rebuildVectors: false });

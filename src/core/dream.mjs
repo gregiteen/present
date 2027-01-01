@@ -241,6 +241,7 @@ import {
 import { applyAcceptedProposals } from './proposal-applier.mjs';
 import { activeConciseRule, conciseCoverage, runConciseRules } from './rule-concise.mjs';
 import { pendingRuleMergePairs, reviewRuleMergeBatch, ruleMergeReviewStatus, ruleVectors } from './rule-merge-review.mjs';
+import { maintainRuleDedupe } from './rule-fleet-dedupe.mjs';
 
 const DREAM_PROMOTION_THRESHOLD = 0.7;
 
@@ -428,11 +429,32 @@ export async function runDreamCycle({
   let phase4MutatedRules = false;
   const ruleOptimization = {
     pruned: { expired: [], superseded: [], duplicates: [], policyDropped: 0 },
+    deduped: { skipped: false, applied: false, retiredCount: 0, retiredSlugs: [] },
     concise: { total: 0, pending: 0, processed: 0, verified: 0, deferred: false },
     near_duplicates: { reviewed: 0, total: 0, proposals: 0, deferred: false },
     rule_decay: { flagged_for_renewal: [], still_pending_renewal: [], ready_for_decay: [] },
   };
   let decaySummary = { pendingRenewal: [], dueForRenewal: [], decayed: [] };
+
+  const recordDreamDedupe = (res, stage) => {
+    if (!res?.ok) {
+      if (res?.errors?.length) {
+        errors.push(`Automatic rule dedupe (${stage}) failed: ${res.errors.join('; ')}`);
+      }
+      return;
+    }
+    if (res.skipped && !ruleOptimization.deduped.applied) {
+      ruleOptimization.deduped.skipped = true;
+    }
+    if (res.applied) {
+      phase4MutatedRules = true;
+      ruleOptimization.deduped.skipped = false;
+      ruleOptimization.deduped.applied = true;
+      ruleOptimization.deduped.retiredCount += res.retiredCount;
+      ruleOptimization.deduped.retiredSlugs.push(...(res.retiredSlugs || []));
+      logger.info('dream', `Automatic rule dedupe (${stage}): retired ${res.retiredCount} duplicate rule(s) [${(res.retiredSlugs || []).join(', ')}].`);
+    }
+  };
 
   try {
     // 4a. Deterministic rule pruning (expired, already-superseded, exact duplicates, stale policy entries).
@@ -447,6 +469,14 @@ export async function runDreamCycle({
     } catch (err) {
       errors.push(`Rule pruning failed: ${err.message}`);
       logger.error('dream', `Rule pruning failed: ${err.message}`);
+    }
+
+    // 4a-2. Diff-gated deterministic cross-layer & brand-normalized rule dedupe (with pre-apply vault snapshots).
+    try {
+      recordDreamDedupe(await maintainRuleDedupe({ targetBrainDir: cycleBrainDir, scope: 'local' }), 'phase-4a');
+    } catch (err) {
+      errors.push(`Automatic rule dedupe (phase-4a) failed: ${err.message}`);
+      logger.error('dream', `Automatic rule dedupe (phase-4a) failed: ${err.message}`);
     }
 
     // 4b. Concise rule refresh for active rules missing a current verified concise directive.
@@ -474,6 +504,11 @@ export async function runDreamCycle({
         if (conciseResult.processed > 0) {
           phase4MutatedRules = true;
           logger.info('dream', `Concise rule refresh: processed ${conciseResult.processed} (${conciseResult.verified}/${conciseResult.total} verified).`);
+          try {
+            recordDreamDedupe(await maintainRuleDedupe({ targetBrainDir: cycleBrainDir, scope: 'local' }), 'post-concise');
+          } catch (dedupeErr) {
+            logger.warn('dream', `Post-concise rule dedupe warning: ${dedupeErr.message}`);
+          }
         }
       }
     } catch (err) {

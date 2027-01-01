@@ -6,7 +6,7 @@ vi.mock('./logger.mjs', async () => ({
 }));
 vi.mock('./leader-election.mjs', () => ({ releaseLease: vi.fn() }));
 
-import { writeInterrupt, acquirePidLock, releasePidLock, reassertPidLock, nextDaemonTask, runLessonMaintenancePass } from './daemon-loop.mjs';
+import { writeInterrupt, acquirePidLock, releasePidLock, reassertPidLock, nextDaemonTask, runLessonMaintenancePass, runRuleDedupeMaintenancePass } from './daemon-loop.mjs';
 import fs from 'fs';
 
 
@@ -182,6 +182,45 @@ describe('daemon-loop.mjs', () => {
       });
       expect(result.expiry.totalExpired).toBe(2);
       expect(result.audit.deferred).toBe(true);
+    });
+  });
+
+  describe('runRuleDedupeMaintenancePass (PF-RULES-AUTO-01)', () => {
+    it('runs fleet scope on the global brain and triggers surface recompile only when duplicates were retired', async () => {
+      const dedupe = vi.fn(async () => ({ ok: true, skipped: false, applied: true, retiredCount: 2, retiredSlugs: ['global:dup-1'] }));
+      const compile = vi.fn(async () => {});
+      const applied = await runRuleDedupeMaintenancePass({
+        brainDir: '/tmp/global-brain',
+        globalBrainDir: '/tmp/global-brain',
+        dedupe,
+        compile,
+      });
+      expect(dedupe).toHaveBeenCalledWith({
+        targetBrainDir: '/tmp/global-brain',
+        globalBrainDir: '/tmp/global-brain',
+        activeProject: null,
+        scope: 'fleet',
+      });
+      expect(applied.retiredCount).toBe(2);
+      expect(compile).toHaveBeenCalledTimes(1);
+
+      // Unchanged digest pass does not recompile
+      const dedupeSkipped = vi.fn(async () => ({ ok: true, skipped: true, reason: 'rule-digest-unchanged', applied: false, retiredCount: 0 }));
+      const compileSkipped = vi.fn(async () => {});
+      const skipped = await runRuleDedupeMaintenancePass({
+        brainDir: '/tmp/project-brain',
+        globalBrainDir: '/tmp/global-brain',
+        dedupe: dedupeSkipped,
+        compile: compileSkipped,
+      });
+      expect(dedupeSkipped).toHaveBeenCalledWith({
+        targetBrainDir: '/tmp/project-brain',
+        globalBrainDir: '/tmp/global-brain',
+        activeProject: null,
+        scope: 'local',
+      });
+      expect(skipped.skipped).toBe(true);
+      expect(compileSkipped).not.toHaveBeenCalled();
     });
   });
 });

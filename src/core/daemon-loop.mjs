@@ -32,6 +32,7 @@ import { globalBrainDirFor } from './brain-registry.mjs';
 import { expireStaleLessonQueues, nextProjectLessonReview, projectLessonScopes, waitForLessonQueueChange } from './lesson-scheduling.mjs';
 import { runCapacityGatedLessonAudit } from './lesson-placement.mjs';
 import { resolveDaemonMode, recordDaemonRuntimeMode, memoryMaintenancePass, runMemoryMaintenanceLoop } from './daemon-memory-mode.mjs';
+import { maintainRuleDedupe } from './rule-fleet-dedupe.mjs';
 
 const AGENT_DIR = agentDir;
 const BRAIN_DIR = brainDir;
@@ -66,6 +67,28 @@ const TASK_SLEEP_MS = 10000;
 const EMPTY_SLEEP_MS = 30000;
 const CONCISE_TASK_INTERVAL = 4;
 const LESSON_AUDIT_INTERVAL_MS = 5 * 60_000;
+export const RULE_DEDUPE_INTERVAL_MS = 5 * 60_000;
+
+/** Run zero-token diff-gated deterministic rule dedupe across fleet (when global) or local brain. */
+export async function runRuleDedupeMaintenancePass({
+  brainDir: targetBrain = BRAIN_DIR,
+  globalBrainDir = globalBrainDirFor(),
+  activeProject = null,
+  dedupe = maintainRuleDedupe,
+  compile = null,
+} = {}) {
+  const isGlobal = path.resolve(targetBrain) === path.resolve(globalBrainDir);
+  const outcome = await dedupe({
+    targetBrainDir: targetBrain,
+    globalBrainDir,
+    activeProject,
+    scope: isGlobal ? 'fleet' : 'local',
+  });
+  if (outcome.applied && typeof compile === 'function') {
+    await compile();
+  }
+  return outcome;
+}
 
 /** Expire stale pending lesson reviews across global + project queues, then run capacity-gated HEAD audits. */
 export async function runLessonMaintenancePass({
@@ -289,6 +312,7 @@ let lastLessonStaleSweep = 0;
 const LESSON_STALE_SWEEP_INTERVAL_MS = 5 * 60_000;
 let lastLessonAudit = 0;
 let lastConciseScan = 0;
+let lastRuleDedupeScan = 0;
 let lastCliCuratorScan = 0;
 const CLI_CURATOR_SCAN_INTERVAL_MS = 15 * 60_000;
 
@@ -377,10 +401,16 @@ async function main() {
     await runMemoryMaintenanceLoop({
       running: () => running,
       assertOwner: reassertPidLock,
-      pass: () => memoryMaintenancePass({ ingest: scanAndIngest, sync: syncAllRepos, compile: compileSurface, running: () => running,
-        paths: { sessionsDir: SESSIONS_DIR, vaultDir: VAULT_DIR, skillsDir: SKILLS_DIR, derivedDir: DERIVED_DIR, instructionsFile: INSTRUCTIONS_FILE } }),
+      pass: () => memoryMaintenancePass({
+        ingest: scanAndIngest,
+        sync: syncAllRepos,
+        dedupe: () => runRuleDedupeMaintenancePass({ brainDir: BRAIN_DIR, activeProject: detectProjectBrain() }),
+        compile: compileSurface,
+        running: () => running,
+        paths: { sessionsDir: SESSIONS_DIR, vaultDir: VAULT_DIR, skillsDir: SKILLS_DIR, derivedDir: DERIVED_DIR, instructionsFile: INSTRUCTIONS_FILE },
+      }),
       report: ({ ok, result, error }) => {
-        if (ok) logger.info('daemon-loop', 'Memory-only maintenance pass', { ingested: result.ingest?.ingested ?? 0, synced: result.sync?.totalIngested ?? 0, compiled: result.compile?.nodesProcessed ?? null, semantic: 'deferred' });
+        if (ok) logger.info('daemon-loop', 'Memory-only maintenance pass', { ingested: result.ingest?.ingested ?? 0, synced: result.sync?.totalIngested ?? 0, deduped: result.dedupe?.retiredCount ?? 0, compiled: result.compile?.nodesProcessed ?? null, semantic: 'deferred' });
         else logger.warn('daemon-loop', 'Memory-only maintenance failed: ' + error);
       },
     });
@@ -668,6 +698,30 @@ async function main() {
             logger.info('daemon-loop', `Lesson HEAD audit: archived=${audit.archived} superseded=${audit.superseded} reopened=${audit.reopened} valid=${audit.valid}`);
           }
         } catch (error) { logger.warn('daemon-loop', `Lesson HEAD audit failed: ${error.message}`); }
+      }
+
+      if (Date.now() - lastRuleDedupeScan >= RULE_DEDUPE_INTERVAL_MS) {
+        lastRuleDedupeScan = Date.now();
+        try {
+          const deduped = await runRuleDedupeMaintenancePass({
+            brainDir: BRAIN_DIR,
+            activeProject: detectProjectBrain(),
+            compile: !localOnly ? async () => {
+              const { compileSurface } = await import('./surface.mjs');
+              await compileSurface({
+                vaultDir: VAULT_DIR,
+                skillsDir: SKILLS_DIR,
+                derivedDir: DERIVED_DIR,
+                instructionsFile: INSTRUCTIONS_FILE,
+              });
+            } : null,
+          });
+          if (deduped.applied) {
+            logger.info('daemon-loop', `Automatic rule dedupe retired ${deduped.retiredCount} duplicate rule(s): ${(deduped.retiredSlugs || []).join(', ')}`);
+          } else if (!deduped.ok) {
+            logger.warn('daemon-loop', `Automatic rule dedupe failed: ${(deduped.errors || []).join('; ')}`);
+          }
+        } catch (error) { logger.warn('daemon-loop', `Automatic rule dedupe maintenance failed: ${error.message}`); }
       }
 
       if (Date.now() - lastConciseScan >= 5 * 60_000) {

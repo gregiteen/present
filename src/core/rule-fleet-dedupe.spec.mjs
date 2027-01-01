@@ -5,8 +5,10 @@ import path from 'node:path';
 import {
   applyRuleFleetDedupe,
   chooseKeeperRule,
+  computeRuleVaultDigest,
   formatFleetSortPlanTsv,
   hasLegacyBrandDebt,
+  maintainRuleDedupe,
   planRuleFleetDedupe,
 } from './rule-fleet-dedupe.mjs';
 import { readStoredNode } from './rule-sort.mjs';
@@ -188,5 +190,74 @@ describe('rule-fleet-dedupe (PF-RULES-TOOLS-01)', () => {
     const afterPlan = planRuleFleetDedupe({ globalBrainDir, allBrains: true, budget: 7000 });
     expect(afterPlan.totals.deterministicDuplicates).toBe(0);
     expect(afterPlan.totals.totalLegacyBrandRules).toBe(0);
+  });
+
+  it('maintains automatic diff-gated dedupe and short-circuits with zero snapshots when rule digests are unchanged (PF-RULES-AUTO-01)', async () => {
+    const snapshots = [];
+    const snapshotFn = (reason, vDir) => {
+      snapshots.push({ reason, vDir });
+      return { success: true, snapshot_id: `auto-snap-${snapshots.length}`, path: `/tmp/auto-snap-${snapshots.length}.tar.gz` };
+    };
+
+    const digestBefore = computeRuleVaultDigest(globalBrainDir);
+    const first = await maintainRuleDedupe({
+      targetBrainDir: globalBrainDir,
+      globalBrainDir,
+      scope: 'fleet',
+      snapshotFn,
+    });
+    expect(first.ok).toBe(true);
+    expect(first.skipped).toBe(false);
+    expect(first.applied).toBe(true);
+    expect(first.retiredCount).toBe(2);
+    expect(snapshots).toHaveLength(2);
+    expect(computeRuleVaultDigest(globalBrainDir)).not.toBe(digestBefore);
+
+    // Second run with unchanged rule files short-circuits immediately via rule-dedupe-fleet-state.json
+    const second = await maintainRuleDedupe({
+      targetBrainDir: globalBrainDir,
+      globalBrainDir,
+      scope: 'fleet',
+      snapshotFn,
+    });
+    expect(second.ok).toBe(true);
+    expect(second.skipped).toBe(true);
+    expect(second.reason).toBe('rule-digest-unchanged');
+    expect(second.applied).toBe(false);
+    expect(snapshots).toHaveLength(2);
+
+    // Introducing a new shadowing duplicate in repo-alpha wakes local maintenance only for repo-alpha
+    writeRuleFile(
+      projAlphaVault,
+      'invariants',
+      'invariants-deadbeef',
+      [],
+      'Keep VibeBrain Remote reserved strictly for alerts and requested artifacts via the total-recall CLI.',
+    );
+
+    const third = await maintainRuleDedupe({
+      targetBrainDir: projAlphaBrain,
+      globalBrainDir,
+      scope: 'local',
+      snapshotFn,
+    });
+    expect(third.ok).toBe(true);
+    expect(third.skipped).toBe(false);
+    expect(third.applied).toBe(true);
+    expect(third.retiredCount).toBe(1);
+    expect(snapshots).toHaveLength(3);
+    expect(readStoredNode('invariants-deadbeef', projAlphaVault).status).toBe('archived');
+    expect(readStoredNode('invariants-deadbeef', projAlphaVault).superseded_by).toBe('present-clean-home');
+
+    // Immediate repeat on repo-alpha short-circuits again
+    const fourth = await maintainRuleDedupe({
+      targetBrainDir: projAlphaBrain,
+      globalBrainDir,
+      scope: 'local',
+      snapshotFn,
+    });
+    expect(fourth.skipped).toBe(true);
+    expect(fourth.reason).toBe('rule-digest-unchanged');
+    expect(snapshots).toHaveLength(3);
   });
 });

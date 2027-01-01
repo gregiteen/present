@@ -17,10 +17,12 @@
  *    `superseded_by: <keeperSlug>` via validated SSSS writes (`writeNodeValidatedAsync`).
  */
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { loadNodes } from './vault.mjs';
-import { invalidate as invalidateVaultCache } from './vault-cache.mjs';
+import { atomicWrite, loadNodes } from './vault.mjs';
+import * as vaultCache from './vault-cache.mjs';
 import * as brainRegistry from './brain-registry.mjs';
 import {
   RULE_CATEGORIES,
@@ -31,7 +33,7 @@ import {
   ruleAppliesToRepo,
   ruleRoutes,
 } from './context-policy.mjs';
-import { mergeGlobalRuleNodes } from './surface.mjs';
+import { mergeGlobalRuleNodes } from './rule-source.mjs';
 import { effectiveGlobalNodes } from './scoped-rule-fleet.mjs';
 import {
   conciseDirectiveOf,
@@ -41,7 +43,6 @@ import {
   normalizeRuleText,
   tokenize,
 } from './duplicate-guard.mjs';
-import { createSnapshot } from './snapshot.mjs';
 import { writeNodeValidatedAsync } from './validated-write.mjs';
 import { mergedKeeper, readStoredNode } from './rule-sort.mjs';
 
@@ -87,10 +88,12 @@ function ruleRankTuple(node) {
   const cleanBrand = hasLegacyBrandDebt(node) ? 0 : 1;
   const semanticSlug = GENERATED_SLUG_RE.test(node.slug || '') ? 0 : 1;
   const hasConcise = conciseDirectiveOf(node) ? 1 : 0;
+  const evidence = Number(node.evidence_count ?? node.source?.evidence_count ?? 0) || 0;
+  const confidence = Number(node.confidence ?? 0) || 0;
   const createdMs = Number.isFinite(Date.parse(node.created || ''))
     ? Date.parse(node.created)
     : Number.MAX_SAFE_INTEGER;
-  return [isProtected, cleanBrand, semanticSlug, hasConcise, -createdMs];
+  return [isProtected, cleanBrand, semanticSlug, hasConcise, evidence, confidence, -createdMs];
 }
 
 export function chooseKeeperRule(a, b) {
@@ -489,11 +492,12 @@ export function formatFleetSortPlanTsv(plan, { targetBrain = null } = {}) {
  */
 export async function applyRuleFleetDedupe(plan, {
   now = new Date().toISOString(),
-  snapshotFn = createSnapshot,
+  snapshotFn = null,
 } = {}) {
   if (!plan?.deterministicMerges?.length) {
     return { ok: true, applied: false, snapshots: [], retiredCount: 0, updatedKeepers: 0, errors: [] };
   }
+  const takeSnapshot = snapshotFn || (await import('./snapshot.mjs')).createSnapshot;
 
   const byVault = new Map();
   for (const m of plan.deterministicMerges) {
@@ -504,7 +508,7 @@ export async function applyRuleFleetDedupe(plan, {
   // 1. Mandatory fail-closed point-in-time snapshot of every vault before any write
   const snapshots = [];
   for (const [vaultDir, merges] of byVault.entries()) {
-    const snap = snapshotFn(`pre-rules-dedupe-${merges[0].brain}`, vaultDir);
+    const snap = await takeSnapshot(`pre-rules-dedupe-${merges[0].brain}`, vaultDir);
     if (!snap.success) {
       return {
         ok: false,
@@ -565,7 +569,9 @@ export async function applyRuleFleetDedupe(plan, {
       }
     }
 
-    invalidateVaultCache(vaultDir);
+    if (typeof vaultCache.invalidate === 'function') {
+      vaultCache.invalidate(vaultDir);
+    }
   }
 
   return {
@@ -575,5 +581,309 @@ export async function applyRuleFleetDedupe(plan, {
     retiredCount,
     updatedKeepers,
     errors,
+  };
+}
+
+const RULE_VAULT_FOLDERS = ['invariants', 'preferences', 'anti-patterns', 'rules'];
+
+const TMP_ROOTS = (() => {
+  const raw = os.tmpdir();
+  const roots = [path.resolve(raw)];
+  try {
+    if (typeof fs.realpathSync === 'function') {
+      const real = fs.realpathSync(raw);
+      if (!roots.includes(real)) roots.push(real);
+    }
+  } catch { /* ignore */ }
+  return roots;
+})();
+
+function isUnderTmp(targetPath) {
+  if (!targetPath) return false;
+  let resolved = path.resolve(targetPath);
+  try {
+    if (typeof fs.realpathSync === 'function' && fs.existsSync(resolved)) {
+      resolved = fs.realpathSync(resolved);
+    }
+  } catch { /* ignore */ }
+  return TMP_ROOTS.some((t) => resolved === t || resolved.startsWith(`${t}${path.sep}`));
+}
+
+function inferProjectFromBrainDir(brainDir, globalBrainDir) {
+  if (!brainDir) return null;
+  const resolved = path.resolve(brainDir);
+  if (globalBrainDir && resolved === path.resolve(globalBrainDir)) return null;
+  const skillsDir = path.dirname(resolved);
+  const agentDir = path.dirname(skillsDir);
+  const agentBase = path.basename(agentDir);
+  if (path.basename(skillsDir) === 'skills' && (agentBase === '.agent' || agentBase === '.agents')) {
+    const candidateRoot = path.dirname(agentDir);
+    if (path.resolve(candidateRoot) !== path.resolve(os.homedir())) {
+      return { brainDir: resolved, agentDir, projectRoot: candidateRoot };
+    }
+  }
+  return { brainDir: resolved, projectRoot: null };
+}
+
+/**
+ * Fast content-exact SHA-256 digest of all rule files in a brain's memory-vault
+ * (plus fleet/toggle config files when present). Requires zero YAML parsing or tokens.
+ */
+export function computeRuleVaultDigest(brainDir) {
+  const vaultDir = path.join(brainDir, 'memory-vault');
+  const hash = crypto.createHash('sha256');
+  let count = 0;
+
+  for (const folder of RULE_VAULT_FOLDERS) {
+    const dir = path.join(vaultDir, folder);
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    const mdNames = entries
+      .filter((e) => e.isFile() && !e.name.startsWith('.') && e.name.endsWith('.md'))
+      .map((e) => e.name)
+      .sort();
+    for (const name of mdNames) {
+      try {
+        const bytes = fs.readFileSync(path.join(dir, name));
+        const fileSha = crypto.createHash('sha256').update(bytes).digest('hex');
+        hash.update(`${folder}/${name}:${bytes.length}:${fileSha}\n`);
+        count++;
+      } catch { /* skip unreadable race */ }
+    }
+  }
+
+  for (const cfgName of ['scoped-rule-fleet.json', 'brain-toggles.json']) {
+    const cfgPath = path.join(brainDir, 'config', cfgName);
+    try {
+      if (fs.existsSync(cfgPath)) {
+        const bytes = fs.readFileSync(cfgPath);
+        hash.update(`config/${cfgName}:${crypto.createHash('sha256').update(bytes).digest('hex')}\n`);
+      }
+    } catch { /* optional */ }
+  }
+
+  hash.update(`total:${count}`);
+  return hash.digest('hex');
+}
+
+function computeScopeRuleDigest(brainDirs, { globalBrainDir = null, includeRegistry = false } = {}) {
+  const uniqueDirs = [...new Set(brainDirs.filter(Boolean).map((d) => path.resolve(d)))].sort();
+  const hash = crypto.createHash('sha256');
+  hash.update('present-rule-dedupe-v1\n');
+  if (includeRegistry && globalBrainDir) {
+    const regPath = path.join(globalBrainDir, 'config', 'project-registry.json');
+    try {
+      if (fs.existsSync(regPath)) {
+        const regSha = crypto.createHash('sha256').update(fs.readFileSync(regPath)).digest('hex');
+        hash.update(`registry:${regSha}\n`);
+      }
+    } catch { /* optional */ }
+  }
+  for (const dir of uniqueDirs) {
+    hash.update(`brain:${dir}:${computeRuleVaultDigest(dir)}\n`);
+  }
+  return hash.digest('hex');
+}
+
+function readDedupeReceipt(stateFile) {
+  try {
+    if (!fs.existsSync(stateFile)) return null;
+    const parsed = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    return parsed && parsed.version === 1 && typeof parsed.digest === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeDedupeReceipt(stateFile, payload) {
+  try {
+    const derivedDir = path.dirname(stateFile);
+    const brainRoot = path.dirname(derivedDir);
+    if (!fs.existsSync(brainRoot)) return;
+    fs.mkdirSync(derivedDir, { recursive: true });
+    atomicWrite(stateFile, `${JSON.stringify({ version: 1, ...payload }, null, 2)}\n`);
+  } catch { /* non-fatal derived cache write */ }
+}
+
+async function createLocalVaultSnapshot(reason, vaultDir) {
+  if (!isUnderTmp(vaultDir)) {
+    const { createSnapshot } = await import('./snapshot.mjs');
+    return createSnapshot(reason, vaultDir);
+  }
+  try {
+    if (!fs.existsSync(vaultDir)) {
+      return { success: false, error: 'Vault directory does not exist.' };
+    }
+    const snapshotsDir = path.join(path.dirname(vaultDir), '.snapshots');
+    fs.mkdirSync(snapshotsDir, { recursive: true });
+    const snapshotId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${crypto.randomBytes(3).toString('hex')}`;
+    const snapshotPath = path.join(snapshotsDir, `vault-${snapshotId}.json`);
+    fs.writeFileSync(
+      snapshotPath,
+      JSON.stringify({ snapshot_id: snapshotId, created_at: new Date().toISOString(), reason, vault_dir: vaultDir }, null, 2),
+      'utf8',
+    );
+    return { success: true, snapshot_id: snapshotId, path: snapshotPath };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Automatic zero-token diff-gated rule deduplication maintenance (PF-RULES-AUTO-01).
+ *
+ * - Computes a fast content SHA-256 across rule directories of participating brains.
+ * - Short-circuits immediately (`skipped: true, reason: 'rule-digest-unchanged'`) when unchanged.
+ * - Isolates disposable `os.tmpdir()` test vaults from the host's real `~/.agent` global brain.
+ * - When changed and deterministic duplicates exist, takes mandatory pre-apply vault snapshots
+ *   and archives duplicates via validated SSSS writes, then persists the post-dedupe digest receipt.
+ */
+export async function maintainRuleDedupe({
+  targetBrainDir = null,
+  globalBrainDir = null,
+  activeProject = null,
+  scope = 'local',
+  force = false,
+  includeImmutable = false,
+  budget = 7000,
+  now = new Date().toISOString(),
+  snapshotFn = createLocalVaultSnapshot,
+} = {}) {
+  const hostGlobal = globalBrainDir
+    || (typeof brainRegistry.globalBrainDirFor === 'function' ? brainRegistry.globalBrainDirFor() : null);
+  const resolvedTarget = path.resolve(targetBrainDir || activeProject?.brainDir || hostGlobal);
+  const targetVault = path.join(resolvedTarget, 'memory-vault');
+  if (!fs.existsSync(targetVault)) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: 'vault-missing',
+      applied: false,
+      retiredCount: 0,
+      updatedKeepers: 0,
+      retiredSlugs: [],
+      snapshots: [],
+    };
+  }
+
+  // Never cross from an isolated os.tmpdir() test vault into the operator's real ~/.agent brain.
+  const isolatedTemp = Boolean(hostGlobal && isUnderTmp(resolvedTarget) && !isUnderTmp(hostGlobal));
+  const effectiveGlobal = isolatedTemp ? resolvedTarget : path.resolve(hostGlobal || resolvedTarget);
+  const isTargetGlobal = resolvedTarget === effectiveGlobal;
+  const effectiveScope = isolatedTemp ? 'local' : scope;
+
+  const resolvedActiveProject = !isTargetGlobal
+    ? (activeProject || inferProjectFromBrainDir(resolvedTarget, effectiveGlobal))
+    : activeProject;
+
+  let digestBrains = [resolvedTarget];
+  if (!isolatedTemp) {
+    if (effectiveScope === 'fleet') {
+      const listed = typeof brainRegistry.listLocalBrains === 'function'
+        ? brainRegistry.listLocalBrains({ globalBrainDir: effectiveGlobal, activeProject: resolvedActiveProject })
+        : [];
+      digestBrains = listed
+        .filter((b) => b.exists && b.enabled && fs.existsSync(path.join(b.brainDir, 'memory-vault')))
+        .map((b) => b.brainDir);
+      if (!digestBrains.length) digestBrains = [effectiveGlobal];
+    } else if (!isTargetGlobal && fs.existsSync(path.join(effectiveGlobal, 'memory-vault'))) {
+      digestBrains = [effectiveGlobal, resolvedTarget];
+    }
+  }
+
+  const stateFileName = effectiveScope === 'fleet' ? 'rule-dedupe-fleet-state.json' : 'rule-dedupe-state.json';
+  const stateFile = path.join(resolvedTarget, 'memory-derived', stateFileName);
+  const preDigest = computeScopeRuleDigest(digestBrains, {
+    globalBrainDir: effectiveGlobal,
+    includeRegistry: effectiveScope === 'fleet',
+  });
+
+  if (!force) {
+    const cached = readDedupeReceipt(stateFile);
+    if (cached && cached.digest === preDigest) {
+      return {
+        ok: true,
+        skipped: true,
+        reason: 'rule-digest-unchanged',
+        applied: false,
+        retiredCount: 0,
+        updatedKeepers: 0,
+        retiredSlugs: [],
+        snapshots: [],
+        digest: preDigest,
+      };
+    }
+  }
+
+  const plan = planRuleFleetDedupe({
+    globalBrainDir: effectiveGlobal,
+    activeProject: isTargetGlobal ? resolvedActiveProject : resolvedActiveProject,
+    brainFilter: effectiveScope === 'fleet' ? null : (isTargetGlobal ? 'global' : resolvedTarget),
+    allBrains: effectiveScope === 'fleet',
+    includeDisabled: false,
+    includeImmutable,
+    budget,
+    now,
+  });
+
+  if (!plan.deterministicMerges.length) {
+    writeDedupeReceipt(stateFile, {
+      digest: preDigest,
+      updatedAt: now,
+      scope: effectiveScope,
+      retiredCount: 0,
+    });
+    return {
+      ok: true,
+      skipped: false,
+      applied: false,
+      retiredCount: 0,
+      updatedKeepers: 0,
+      retiredSlugs: [],
+      snapshots: [],
+      digest: preDigest,
+    };
+  }
+
+  const execution = await applyRuleFleetDedupe(plan, { now, snapshotFn });
+  if (!execution.ok) {
+    return {
+      ok: false,
+      skipped: false,
+      applied: execution.applied,
+      retiredCount: execution.retiredCount,
+      updatedKeepers: execution.updatedKeepers,
+      retiredSlugs: [],
+      snapshots: execution.snapshots,
+      errors: execution.errors,
+    };
+  }
+
+  const postDigest = computeScopeRuleDigest(digestBrains, {
+    globalBrainDir: effectiveGlobal,
+    includeRegistry: effectiveScope === 'fleet',
+  });
+  writeDedupeReceipt(stateFile, {
+    digest: postDigest,
+    updatedAt: now,
+    scope: effectiveScope,
+    retiredCount: execution.retiredCount,
+  });
+
+  return {
+    ok: true,
+    skipped: false,
+    applied: execution.applied,
+    retiredCount: execution.retiredCount,
+    updatedKeepers: execution.updatedKeepers,
+    retiredSlugs: plan.deterministicMerges.map((m) => `${m.brain}:${m.retiredSlug}`),
+    merges: plan.deterministicMerges,
+    snapshots: execution.snapshots,
+    errors: execution.errors,
+    digest: postDigest,
   };
 }

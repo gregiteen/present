@@ -3,6 +3,7 @@ import path from 'node:path';
 import { invalidate, getNodes } from './vault-cache.mjs';
 import { compileSurface } from './surface.mjs';
 import { buildEmbeddingsIndex, buildSessionEmbeddingsIndex } from './embeddings.mjs';
+import { maintainRuleDedupe } from './rule-fleet-dedupe.mjs';
 import { logger } from './logger.mjs';
 
 /**
@@ -73,6 +74,24 @@ export function startVaultWatcher(vaultDir, skillsDir, derivedDir, sessionsDir, 
           subsystem: 'vault-watcher',
           message: `Detected external edits (${filename} etc). Recompiling surface and embeddings...`,
         });
+
+        try {
+          const deduped = await maintainRuleDedupe({
+            targetBrainDir: path.dirname(vaultDir),
+            scope: 'local',
+          });
+          if (deduped.applied) {
+            logger.info({
+              subsystem: 'vault-watcher',
+              message: `Automatically retired ${deduped.retiredCount} duplicate rule(s) before recompile.`,
+            });
+          }
+        } catch (dedupeErr) {
+          logger.warn({
+            subsystem: 'vault-watcher',
+            message: `Automatic rule dedupe warning: ${dedupeErr.message}`,
+          });
+        }
 
         // 1. Recompile instructions surface
         await compileSurface({

@@ -2,9 +2,10 @@ import fs from 'fs';
 import path from 'path';
 import { compileSurface } from '../core/surface.mjs';
 import { detectIndexDrift } from '../core/drift-detector.mjs';
-import { resolveAgentDir, resolveBrainDir, resolveSurfaceDir, parseLayerFlag } from './agent-dir.mjs';
+import { getGlobalBrainDir, resolveAgentDir, resolveBrainDir, resolveSurfaceDir, parseLayerFlag } from './agent-dir.mjs';
 import { logger } from '../core/logger.mjs';
 import { listLocalBrains } from '../core/brain-registry.mjs';
+import { maintainRuleDedupe } from '../core/rule-fleet-dedupe.mjs';
 
 /**
  * SSSS Projection Rebuild Command
@@ -73,12 +74,26 @@ export async function runRebuild(options = {}) {
     for (const entry of fs.readdirSync(derivedDir)) {
       if (entry.startsWith('embeddings.db')) continue; // also skips -wal / -shm
       if (entry === 'cli-semantic-index.json') continue;
+      if (!options.force && (entry === 'rule-dedupe-state.json' || entry === 'rule-dedupe-fleet-state.json')) continue;
       fs.rmSync(path.join(derivedDir, entry), { recursive: true, force: true });
     }
   }
 
   console.log('🏗️  Recompiling surface from canonical vault...');
   try {
+    if (fs.existsSync(vaultDir)) {
+      const globalBrainDir = getGlobalBrainDir();
+      const isGlobalLayer = path.resolve(brainDir) === path.resolve(globalBrainDir);
+      const deduped = await maintainRuleDedupe({
+        targetBrainDir: brainDir,
+        globalBrainDir,
+        scope: isGlobalLayer ? 'fleet' : 'local',
+        force: Boolean(options.force),
+      });
+      if (deduped.applied) {
+        console.log(`🧹 Automatically retired ${deduped.retiredCount} duplicate rule(s).`);
+      }
+    }
     const stats = await compileSurface({ vaultDir, skillsDir, derivedDir, instructionsFile, force: Boolean(options.force) });
     if (stats.reason === 'stale-surface-code') throw new Error('Compiler source changed; restart this process before rebuilding instruction surfaces.');
     console.log(`✅ Processed ${stats.nodesProcessed} canonical memory nodes.`);
