@@ -8,6 +8,10 @@
     "path": "/api"
   },
   {
+    "method": "POST",
+    "path": "/api/automations/home-inventory"
+  },
+  {
     "method": "GET",
     "path": "/api/brain/export"
   },
@@ -401,6 +405,10 @@
   },
   {
     "method": "GET",
+    "path": "/api/mesh/operator-presence"
+  },
+  {
+    "method": "GET",
     "path": "/api/mesh/plugins"
   },
   {
@@ -532,6 +540,14 @@
     "path": "/api/openrouter-models"
   },
   {
+    "method": "POST",
+    "path": "/api/operator-alerts/home-dismiss-visible"
+  },
+  {
+    "method": "POST",
+    "path": "/api/operator-alerts/home-summary"
+  },
+  {
     "method": "GET",
     "path": "/api/operator-alerts/push/key"
   },
@@ -648,6 +664,14 @@
     "path": "/api/plugins/store/:id/add"
   },
   {
+    "method": "POST",
+    "path": "/api/project-manager/home-chat"
+  },
+  {
+    "method": "POST",
+    "path": "/api/project-manager/home-summary"
+  },
+  {
     "method": "GET",
     "path": "/api/proposals"
   },
@@ -678,6 +702,14 @@
   {
     "method": "GET",
     "path": "/api/rules"
+  },
+  {
+    "method": "GET",
+    "path": "/api/rules/present-global"
+  },
+  {
+    "method": "PATCH",
+    "path": "/api/rules/present-global/:slug"
   },
   {
     "method": "POST",
@@ -1084,6 +1116,22 @@
     "path": "/auth/change-password"
   },
   {
+    "method": "POST",
+    "path": "/auth/gateway/claim"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/gateway/register"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/gateway/send"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/gateway/verify"
+  },
+  {
     "method": "GET",
     "path": "/auth/google"
   },
@@ -1104,6 +1152,30 @@
     "path": "/auth/google/callback"
   },
   {
+    "method": "GET",
+    "path": "/auth/handoff/consume"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/handoff/issue"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/handoff/redeem"
+  },
+  {
+    "method": "GET",
+    "path": "/auth/handoff/sessions"
+  },
+  {
+    "method": "GET",
+    "path": "/auth/handoff/sessions/:id"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/handoff/sessions/:id/revoke"
+  },
+  {
     "method": "POST",
     "path": "/auth/login"
   },
@@ -1122,6 +1194,18 @@
   {
     "method": "POST",
     "path": "/auth/mesh-login"
+  },
+  {
+    "method": "GET",
+    "path": "/auth/oauth/callback"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/oauth/claim"
+  },
+  {
+    "method": "POST",
+    "path": "/auth/oauth/start"
   },
   {
     "method": "POST",

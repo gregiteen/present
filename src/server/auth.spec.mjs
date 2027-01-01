@@ -63,28 +63,28 @@ describe('server auth request locality', () => {
     expect(auth.isLocalRequest(req({ forwarded: 'for=203.0.113.10;proto=https' }))).toBe(false);
   });
 
-  it('requires auth for proxied public health requests when public health is disabled', () => {
+  it('requires auth for proxied public health requests when public health is disabled', async () => {
     const response = res();
     const next = vi.fn();
 
-    auth.requireAuthOrLocal(req({ 'x-forwarded-for': '203.0.113.10' }), response, next);
+    await auth.requireAuthOrLocal(req({ 'x-forwarded-for': '203.0.113.10' }), response, next);
 
     expect(next).not.toHaveBeenCalled();
     expect(response.statusCode).toBe(401);
   });
 
-  it('allows direct mesh peer sockets through requireAuthOrLocal (latency probes)', () => {
+  it('allows direct mesh peer sockets through requireAuthOrLocal (latency probes)', async () => {
     const response = res();
     const next = vi.fn();
     // CGNAT mesh peer — no forwarded headers
-    auth.requireAuthOrLocal(req({}, '100.64.0.3', '100.64.0.3'), response, next);
+    await auth.requireAuthOrLocal(req({}, '100.64.0.3', '100.64.0.3'), response, next);
     expect(next).toHaveBeenCalledTimes(1);
   });
 
-  it('does not treat forwarded mesh claims as local for requireAuthOrLocal', () => {
+  it('does not treat forwarded mesh claims as local for requireAuthOrLocal', async () => {
     const response = res();
     const next = vi.fn();
-    auth.requireAuthOrLocal(
+    await auth.requireAuthOrLocal(
       req({ 'x-forwarded-for': '100.64.0.9' }, '203.0.113.10', '203.0.113.10'),
       response,
       next,
@@ -93,13 +93,13 @@ describe('server auth request locality', () => {
     expect(response.statusCode).toBe(401);
   });
 
-  it('attaches PAT scopes and allows matching required scopes', () => {
+  it('attaches PAT scopes and allows matching required scopes', async () => {
     const issued = keys.issueKey('readonly', { scopes: ['memory:read'] });
     const request = req({ authorization: `Bearer ${issued.token}` });
     const response = res();
     const next = vi.fn();
 
-    auth.requireAuth(request, response, next);
+    await auth.requireAuth(request, response, next);
     expect(next).toHaveBeenCalledTimes(1);
     expect(request.auth.scopes).toEqual(['memory:read']);
 
@@ -108,12 +108,15 @@ describe('server auth request locality', () => {
     expect(scopeNext).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects requests when the PAT lacks a required scope', () => {
+  it('rejects requests when the PAT lacks a required scope', async () => {
     const issued = keys.issueKey('readonly', { scopes: ['memory:read'] });
     const request = req({ authorization: `Bearer ${issued.token}` });
     const response = res();
 
-    auth.requireAuth(request, response, vi.fn());
+    const next = vi.fn();
+    await auth.requireAuth(request, response, next);
+    expect(next).toHaveBeenCalledOnce();
+    expect(request.auth.scopes).toEqual(['memory:read']);
     auth.requireScope('memory:write')(request, response, vi.fn());
 
     expect(response.statusCode).toBe(403);
