@@ -9,7 +9,7 @@ import {hasPnpmPromotion} from './pnpm-promotion.mjs';
 import {brainUpdateLockPath} from './brain-update-lock.mjs';
 
 describe('frozen pnpm preflight recovery',()=>{
-  let parent,root,run,store;
+  let parent,root,run,store,ownerConfigHome;
   const file=rel=>path.join(root,rel);
   const write=(rel,bytes,base=root)=>{
     const target=path.join(base,rel);
@@ -19,13 +19,26 @@ describe('frozen pnpm preflight recovery',()=>{
   const read=rel=>fs.readFileSync(file(rel),'utf8');
   const manifest={name:'fixture',packageManager:'pnpm@12.29.0',dependencies:{a:'workspace:*'}};
   const lock='lockfileVersion: "9.0"\nimporters:\n  .:\n    dependencies:\n      a:\n        specifier: workspace:*\n        version: link:apps/a\n  apps/a:\n    dependencies:\n      b:\n        specifier: workspace:*\n        version: link:../b\n  apps/b: {}\n';
-  const native=(cwd,args,{offline=true}={})=>spawnSync('pnpm',[...(args.includes('--store-dir')?[]:['--store-dir',store]),...args,...(offline?['--offline']:[])],{
-    cwd,encoding:'utf8',timeout:30000,env:{...process.env,CI:'true'}
-  });
+  const native=(cwd,args,{offline=true}={})=>{
+    // Test isolation replaces the preferences directory, not the machine's
+    // package metadata cache. pnpm 12 needs registry evidence for its exact
+    // packageManager pin even when the workspace has only local references.
+    const ownerEnv={...process.env,CI:'true'};
+    if(ownerConfigHome===undefined)delete ownerEnv.XDG_CONFIG_HOME;
+    else ownerEnv.XDG_CONFIG_HOME=ownerConfigHome;
+    const probe=spawnSync('pnpm',['cache','path'],{cwd:parent,encoding:'utf8',timeout:10000,env:ownerEnv});
+    expect(probe.status,probe.stderr).toBe(0);
+    const cacheDir=probe.stdout.trim();
+    expect(path.isAbsolute(cacheDir)).toBe(true);
+    return spawnSync('pnpm',[...(args.includes('--store-dir')?[]:['--store-dir',store]),...args,...(offline?['--offline']:[])],{
+      cwd,encoding:'utf8',timeout:30000,env:{...process.env,CI:'true',PNPM_CONFIG_CACHE_DIR:cacheDir,PNPM_CONFIG_PM_ON_FAIL:'error'}
+    });
+  };
   const check=options=>ensureDependencies(root,{run,diskPressure:()=>null,...options});
   beforeEach(()=>{
     parent=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'tr-frozen-pnpm-')));
     root=path.join(parent,'repo'); store=path.join(parent,'store');
+    ownerConfigHome=process.env.XDG_CONFIG_HOME;
     vi.stubEnv('XDG_CONFIG_HOME',path.join(parent,'.config'));
     write('package.json',manifest);
     write('pnpm-workspace.yaml','virtualStoreType: project\npackages: [apps/*]\n');
