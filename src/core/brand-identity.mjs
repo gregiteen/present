@@ -333,7 +333,7 @@ function findVaultDirForCli(explicitVaultDir, cwd) {
 
 const IGNORED_INVOKED_NAMES = new Set([
   'total-recall', 'node', 'nodejs', 'vitest', 'forks', 'threads',
-  'vmforks', 'vmthreads', 'child', 'worker', 'jest', 'mocha', 'runner',
+  'vmforks', 'vmthreads', 'child', 'worker', 'jest', 'mocha', 'runner', 'plugin-runner-child',
 ]);
 
 /**

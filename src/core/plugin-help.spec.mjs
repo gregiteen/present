@@ -25,24 +25,32 @@ describe('manifestHelp', () => {
 
   it('describes a subcommand from its declaration', () => {
     const text = manifestHelp(plugin(), { args: ['send', '--help'] });
-    expect(text).toContain('total-recall fx send — Send a message.');
-    expect(text).toContain('Usage: total-recall fx send <to> [options]');
+    expect(text).toContain('present fx send — Send a message.');
+    expect(text).toContain('Usage: present fx send <to> [options]');
     expect(text).toContain('--dry-run');
     expect(text).toContain('--body <body>');
     expect(text).toContain('Who gets it (required)');
     expect(text).toContain('Effect: write');
     expect(text).toContain('nothing was run');
+    expect(text).toContain('All commands: present fx --help');
+  });
+  it('uses the selected CLI in usage and examples and keeps paths intact', () => {
+    const example = 'Run `total-recall fx send` in /apps/total-recall';
+    const fx = plugin({}, { gate: { tasks: [example] } });
+    const text = manifestHelp(fx, { args: ['--help'], brand: { cliCommand: 'custom' } });
+    expect(text).toContain('Usage: custom fx <command>');
+    expect(text).toContain('Run `custom fx send` in /apps/total-recall');
   });
   it('describes the plugin at the namespace level, with the work that belongs to it', () => {
     const text = manifestHelp(plugin({}, { gate: { tasks: ['Send a message'] } }), { args: ['--help'] });
-    expect(text).toContain('total-recall fx — Does things.');
+    expect(text).toContain('present fx — Does things.');
     expect(text).toContain('Use it to:');
     expect(text).toContain('Send a message');
     expect(text).toMatch(/send\s+Send a message\./);
     expect(text).toMatch(/status\s+Show status\./);
   });
   it('accepts the subcommand given separately, as programmatic callers do', () => {
-    expect(manifestHelp(plugin(), { subcommand: 'status', args: ['--help'] })).toContain('total-recall fx status');
+    expect(manifestHelp(plugin(), { subcommand: 'status', args: ['--help'] })).toContain('present fx status');
   });
   it('says so for an unknown command, and still lists the real ones', () => {
     const text = manifestHelp(plugin(), { args: ['nope', '--help'] });
@@ -54,7 +62,7 @@ describe('manifestHelp', () => {
     expect(manifestHelp(plugin({ answers_help: true }), { args: ['send', '--help'] })).toBeNull();
   });
   it('handles a plugin that declares no commands', () => {
-    expect(manifestHelp({ id: 'fx', manifest: { cli: { command: 'fx' } } }, { args: ['--help'] })).toContain('total-recall fx');
+    expect(manifestHelp({ id: 'fx', manifest: { cli: { command: 'fx' } } }, { args: ['--help'] })).toContain('present fx');
   });
 });
 

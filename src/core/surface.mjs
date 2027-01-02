@@ -24,7 +24,7 @@ import { syncPluginCapabilities } from './plugin-capability-store.mjs';
 import { pluginActivation } from './plugin-state.mjs';
 import { CLI_QUICK_REFERENCE } from './cli-quick-reference.mjs';
 import { stripLegacySkillInjection } from './skill-optimizer.mjs';
-import { DEFAULT_BRAND, resolveCliBrand } from './brand-identity.mjs';
+import { DEFAULT_BRAND, renderGuidance, resolveCliBrand } from './brand-identity.mjs';
 export { replaceFirstManagedInjectionBlock } from './skill-optimizer.mjs';
 
 // Long-lived processes (server, daemon, vault watcher) import this module once.
@@ -377,7 +377,7 @@ export function buildInstalledPluginsSummary(projectRoot = process.cwd(), brand 
       // than adding to it, so routing costs almost no extra tokens.
       const tasks = (p.manifest.gate?.tasks || []).filter((task) => typeof task === 'string' && task.trim());
       const summary = tasks.length ? `${tasks.join('; ')}.` : (p.manifest.description || 'Plugin capability').replace(/\s+/g, ' ').trim();
-      lines.push(`- **${p.id}** v${p.manifest.version || 'unknown'} · ${state} · \`${cli} ${cmd}\`: ${summary}`);
+      lines.push(`- **${p.id}** v${p.manifest.version || 'unknown'} · ${state} · \`${cli} ${cmd}\`: ${renderGuidance(summary, brand)}`);
     }
     return lines.join('\n') + '\n';
   } catch {

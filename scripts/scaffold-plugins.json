@@ -399,7 +399,7 @@
   "mesh/capability/index.mjs": "502fd7c643204c12a622bca5678bdc2bda97cbd8be159dc35436874bcb283165",
   "mesh/capability/vfs-documents.mjs": "2a150fb8e7d5a6c045b1d347140d7702b76e868fe9727b492ad6f22f33ba4d52",
   "mesh/capability/vfs.mjs": "276cba6ef967f9d361ae2ee0767e99b1f4a31f4ee968fb182cada6b774d9cc94",
-  "mesh/cli.mjs": "d892e622442b74b051bbc4230fe85af808c45a5d6aa7e19b1f8fcef6f63c1e5c",
+  "mesh/cli.mjs": "9d3dd825f5efcd7e8f5db4611bdf13c697529a9ec94ff7f19a35d76d1b7fa2dd",
   "mesh/package-lock.json": "d7e9f81d9518a9934bd636044a3fbfbedb0487f463da259de71c4c6c3df59728",
   "mesh/package.json": "a2b45c44f3f6ff426ce9704f1c5b0fbadfaab9566764a2b2bf5562c9aaeec608",
   "mesh/plugin.json": "e75c4fdcf3520ffc9c7eb5f6c83b49c14fdf11543e7d935111b7220b2c42d9a0",

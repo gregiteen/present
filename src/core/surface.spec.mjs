@@ -9,10 +9,27 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { bundledSkillManifest } from 'tr-plugin-skill-manager/bundled-skills';
-import { injectDirectives, replaceFirstManagedInjectionBlock, heuristicCompact, buildRulesBlock, extractWikilinks, mergeGlobalRuleNodes, isSurfaceCodeStale, compileSurface, selectTier1Rules } from './surface.mjs';
+import * as pluginLoader from './plugin-loader.mjs';
+import { buildInstalledPluginsSummary, injectDirectives, replaceFirstManagedInjectionBlock, heuristicCompact, buildRulesBlock, extractWikilinks, mergeGlobalRuleNodes, isSurfaceCodeStale, compileSurface, selectTier1Rules } from './surface.mjs';
 import { ruleFingerprint, conciseSourceHash } from './context-policy.mjs';
 
 const coreSrcDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+it('brands plugin task examples without changing the path or the manifest', () => {
+  const task = 'Run `total-recall fx create` in /apps/total-recall';
+  const manifest = { version: '1.0.0', gate: { tasks: [task] } };
+  const discover = vi.spyOn(pluginLoader, 'discoverPlugins').mockReturnValue([
+    { id: 'fx', valid: true, manifest },
+  ]);
+  try {
+    expect(buildInstalledPluginsSummary()).toContain('Run `present fx create` in /apps/total-recall');
+    expect(buildInstalledPluginsSummary(process.cwd(), { cliCommand: 'custom' }))
+      .toContain('Run `custom fx create` in /apps/total-recall');
+    expect(manifest.gate.tasks).toEqual([task]);
+  } finally {
+    discover.mockRestore();
+  }
+});
 
 function expectStartupRouting(text) {
   expect(text).toContain('present project-manager context');

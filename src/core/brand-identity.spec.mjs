@@ -130,6 +130,9 @@ describe('Runtime SSSS brand identity override (PR-LAUNCH-02)', () => {
     expect(base.assistantName).toBe('Present');
     expect(base.cliCommand).toBe('present');
 
+    const child = resolveCliBrand({ vaultDir: vaultA, argv1: '/app/src/core/plugin-runner-child.mjs', env: {} });
+    expect(child.cliCommand).toBe('present');
+
     const alias = resolveCliBrand({ vaultDir: vaultA, argv1: '/usr/local/bin/prsnt', env: {} });
     expect(alias.cliCommand).toBe('prsnt');
 
