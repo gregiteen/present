@@ -5,19 +5,30 @@ import path from 'node:path';
 vi.mock('../core/startup-health.mjs', () => ({ startupHealth: vi.fn(async () => ({ ready: true, server: {status:'ready'},brain:{status:'ready'},daemon:{status:'running'},ssss:{status:'available'},app:{status:'not-declared'},actions:[] })) }));
 const conn = vi.hoisted(() => ({ resolve: vi.fn(async () => ({ token: null, source: null, reason: 'no-saved-token' })), brain: '', global: '' }));
 vi.mock('../core/connection-token.mjs', () => ({ resolveConnectionToken: conn.resolve }));
+// CLI rendering/argument contract: isolate machine-dependent harness observation.
+vi.mock('../core/meta-harness.mjs', () => ({ queryHarnessUsage: vi.fn(async () => [{ id: 'fixture', available: true, authed: true, rolling5hRemainingPct: 80 }]) }));
 vi.mock('./agent-dir.mjs', async importOriginal => {
   const actual = await importOriginal();
   return { ...actual, resolveBrainDir: () => conn.brain || actual.resolveBrainDir(), getGlobalBrainDir: () => conn.global || actual.getGlobalBrainDir() };
 });
 import startup, { inspectStartup, startupFindings } from './startup.mjs';
 import { startupHealth } from '../core/startup-health.mjs';
+import { queryHarnessUsage } from '../core/meta-harness.mjs';
 describe('startup CLI contract', () => {
   let log;
   beforeEach(() => { log = vi.spyOn(console, 'log').mockImplementation(() => {}); vi.clearAllMocks(); process.exitCode = undefined; });
   afterEach(() => { log.mockRestore(); process.exitCode = undefined; });
   it('help returns without probing', async () => { await startup(['--help']); expect(startupHealth).not.toHaveBeenCalled(); expect(log).toHaveBeenCalled(); });
   it('invalid options never start anything', async () => { await expect(startup(['bogus'])).rejects.toThrow(); await expect(startup(['ensure','--app-start','run-app'])).rejects.toThrow(); await expect(startup(['check','--unknown'])).rejects.toThrow(); expect(startupHealth).not.toHaveBeenCalled(); });
-  it('check is read-only and ensure explicit', async () => { await startup(['check','--json']); expect(startupHealth.mock.calls[0][0].ensure).toBe(false); await startup(['ensure','--app-check','app-health','--app-start','app-launch']); expect(startupHealth.mock.calls[1][0]).toMatchObject({ensure:true,appCheck:'app-health',appStart:'app-launch'}); });
+  it('check is read-only and ensure explicit', async () => {
+    await startup(['check','--json']);
+    expect(startupHealth.mock.calls[0][0].ensure).toBe(false);
+    expect(queryHarnessUsage).not.toHaveBeenCalled();
+    await startup(['ensure','--app-check','app-health','--app-start','app-launch']);
+    expect(startupHealth.mock.calls[1][0]).toMatchObject({ensure:true,appCheck:'app-health',appStart:'app-launch'});
+    expect(queryHarnessUsage).toHaveBeenCalledOnce();
+    expect(log).toHaveBeenCalledWith('Harnesses: 1/1 ready (fixture: 5h 80 [enforced])');
+  });
   it('unready JSON fails exit status without leaking raw payload', async () => { startupHealth.mockResolvedValueOnce({ready:false}); await startup(['check','--json']); expect(process.exitCode).toBe(1); expect(JSON.parse(log.mock.calls[0][0])).toEqual({ready:false}); });
   it('configured override options are passed to core', async () => { await inspectStartup({brainUrl:null,token:null}); expect(startupHealth.mock.calls[0][0]).toMatchObject({brainUrl:null,token:null}); });
 });
