@@ -6,7 +6,7 @@ import path from 'node:path';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import request from 'supertest';
-import {issueKey} from '../keys.mjs';
+import {issueKey,drainPendingKeyWrites} from '../keys.mjs';
 import {ensureProjectId} from '../../core/project-id.mjs';
 import {projectPluginsDir} from '../../core/plugin-loader.mjs';
 import matter from '../../core/frontmatter.mjs';
@@ -30,7 +30,10 @@ beforeEach(()=>{
  fs.writeFileSync(path.join(shared,'config/project-registry.json'),JSON.stringify([{path:project,brainDir,project_id,name:'Fixture project'}]));
  vi.stubEnv('AGENT_DIR',agent);vi.stubEnv('TR_DASHBOARD_BRAIN_DIR',shared);
 });
-afterEach(()=>{vi.unstubAllEnvs();fs.rmSync(root,{recursive:true,force:true});});
+afterEach(async()=>{
+  try { expect((await drainPendingKeyWrites()).ok).toBe(true); }
+  finally { vi.unstubAllEnvs(); fs.rmSync(root,{recursive:true,force:true}); }
+});
 const save=(payload=body,key=writer)=>request(app).post(endpoint).auth(key.token,{type:'bearer'}).send(payload);
 it('writes historical lore through SSSS and preserves identical captures',async()=>{
  const result=await save().expect(201).expect('Cache-Control','private, no-store');

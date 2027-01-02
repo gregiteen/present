@@ -23,7 +23,7 @@ vi.mock('../../core/plugin-runner.mjs', async importOriginal => ({
   },
 }));
 const bundled = path.resolve(import.meta.dirname,'../../../scaffold/.agent/skills/total-recall/plugins/wifi');
-let root, server, origin, readKey, narrowKey, writeKey;
+let root, server, origin, readKey, narrowKey, writeKey, drainPendingKeyWrites;
 beforeAll(async () => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'tr-wifi-auth-')));
   const agent = path.join(root,'.agent');
@@ -47,6 +47,7 @@ beforeAll(async () => {
   const {createSessionCredentials}=await loadPluginModule('auth','session-credentials');
   await createSessionCredentials({brainDir:brain}).setDashboardPassword(randomBytes(24).toString('hex'));
   const keys=await import('../keys.mjs');
+  drainPendingKeyWrites=keys.drainPendingKeyWrites;
   readKey=keys.issueKey('fixture read',{scopes:['config:read','brain:global']});
   narrowKey=keys.issueKey('fixture narrow',{scopes:['memory:read']});
   writeKey=keys.issueKey('fixture write',{scopes:['config:read','config:write','brain:global']});
@@ -62,8 +63,12 @@ beforeAll(async () => {
 },60000);
 afterAll(async()=>{
   if(server) await new Promise(resolve=>server.close(resolve));
-  vi.unstubAllEnvs();
-  if(root) fs.rmSync(root,{recursive:true,force:true});
+  try {
+    if(drainPendingKeyWrites) expect((await drainPendingKeyWrites()).ok).toBe(true);
+  } finally {
+    vi.unstubAllEnvs();
+    if(root) fs.rmSync(root,{recursive:true,force:true});
+  }
 });
 const run=(subcommand,args,token,stdin)=>fetch(origin+'/api/plugins/wifi/run',{
   method:'POST',headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{})},
