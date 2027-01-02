@@ -105,6 +105,8 @@ const serialSpecs = [
   'src/core/post-mortem-lessons.spec.mjs',
   'src/core/skill-config.spec.mjs',
   'src/cli/plugin/create.spec.mjs',
+  'src/cli/plugin/list.spec.mjs', // real repeated CLI subprocesses and bundled default repair
+  'src/core/plugin-repo-activation.spec.mjs', // real lifecycle and multiple semantic index compiles
   'src/core/context-dispatch.integration.spec.mjs',
   'src/core/sc20-clean-upgrade-recovery.spec.mjs',
 ]

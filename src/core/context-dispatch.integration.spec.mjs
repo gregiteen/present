@@ -1,6 +1,34 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 vi.mock('./context-providers.mjs', () => ({ retrievePluginContext: async () => ({ candidates: [], diagnostics: [], coverage: [] }) }));
 
+// The subject is concurrent capsule routing over this synthetic vault, not
+// a machine's live Decision service or installed plugin inventory. Preserve
+// the real deterministic order and CLI ranking, with explicit fixture inputs.
+vi.mock('./rule-order.mjs', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    orderRules: (rules, options) => actual.orderRules(rules, {
+      ...options, cache: false, requestDecision: async () => null,
+    }),
+  };
+});
+vi.mock('./cli-semantic-index.mjs', async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    queryCliSemanticIndex: (query, options) => actual.queryCliSemanticIndex(query, {
+      ...options,
+      harvest: async () => [{
+        id: 'fixture:fs-read', verb: 'total-recall fs read', name: 'read',
+        category: 'core', namespace: 'fs', kind: 'core', effect: 'read',
+        callable: true, description: 'Read a file from the workspace.',
+        usage: 'total-recall fs read <path>', hash: 'fixture-fs-read',
+      }],
+    }),
+  };
+});
+
 vi.mock('./logger.mjs', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
@@ -35,7 +63,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import matter from 'gray-matter';
-import { compileContext, previewContext } from './context-compiler.mjs';
+import { compileContext as compileRealContext, previewContext } from './context-compiler.mjs';
 import { invalidate } from './vault-cache.mjs';
 
 /**
@@ -53,6 +81,7 @@ import { invalidate } from './vault-cache.mjs';
 
 let vaultDir;
 let derivedDir;
+const compileContext = options => compileRealContext({ ...options, projectRoot: path.dirname(vaultDir) });
 
 function writeNode({ slug, category, title, body, importance = 3, priority = null, modality = 'should' }) {
   const dir = path.join(vaultDir, category);

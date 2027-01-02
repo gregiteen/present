@@ -17,11 +17,24 @@ describe('list.mjs', () => {
   it('reports a missing shared Git default and restores it from the bundle', () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tr-default-plugins-'));
     const agent = path.join(home, '.agent');
-    const run = (...args) => spawnSync(process.execPath, [cli, ...args], {
-      cwd: home, encoding: 'utf8', timeout: 20_000,
-      env: { ...process.env, HOME: home, AGENT_DIR: agent, _TR_TEST_AGENT_DIR: agent,
-        TR_RUNTIME_PLUGINS_DIR: '', TR_SECRETS_BRAIN: '', TR_SYNC_REPOS: '' },
-    });
+    const run = (...args) => {
+      // A complete plugin inventory can exceed Node's 1 MiB spawnSync pipe
+      // limit. Capture the exact output in fixture-owned files, not a fixed
+      // memory buffer, and keep the actual child timeout and exit contract.
+      const stdoutFile = path.join(home, '.cli-stdout');
+      const stderrFile = path.join(home, '.cli-stderr');
+      const stdout = fs.openSync(stdoutFile, 'w', 0o600);
+      const stderr = fs.openSync(stderrFile, 'w', 0o600);
+      let child;
+      try {
+        child = spawnSync(process.execPath, [cli, ...args], {
+          cwd: home, timeout: 20_000, stdio: ['ignore', stdout, stderr],
+          env: { ...process.env, HOME: home, AGENT_DIR: agent, _TR_TEST_AGENT_DIR: agent,
+            TR_RUNTIME_PLUGINS_DIR: '', TR_SECRETS_BRAIN: '', TR_SYNC_REPOS: '' },
+        });
+      } finally { fs.closeSync(stdout); fs.closeSync(stderr); }
+      return { ...child, stdout: fs.readFileSync(stdoutFile, 'utf8'), stderr: fs.readFileSync(stderrFile, 'utf8') };
+    };
     try {
       const before = run('plugin', 'list', '--json');
       expect(before.status, before.stderr).toBe(0);
